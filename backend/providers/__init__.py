@@ -1,0 +1,1 @@
+"""WaveDesk market-data adapters."""

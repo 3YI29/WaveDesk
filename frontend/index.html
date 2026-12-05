@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WaveDesk · 六级串联数浪</title>
+  <link rel="icon" href="/static/wavedesk.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/vendor/lightweight-charts.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="market-tools">
+    <div class="brand"><img src="/static/wavedesk.svg" width="26" height="26" alt=""><span>WaveDesk</span></div>
+    <form id="symbol-form" class="search" aria-label="查询标的">
+      <label class="sr" for="symbol">标的代码</label>
+      <input id="symbol" name="symbol" type="text" autocomplete="off" spellcheck="false" placeholder="股票代码" maxlength="24" required>
+      <button type="submit" data-icon="search" title="查询 · Ctrl+K" aria-label="查询"></button>
+    </form>
+    <nav id="quick" class="quick" aria-label="示例标的"></nav>
+  </div>
+  <div id="frames" class="frames" role="group" aria-label="周期"></div>
+  <div class="actions">
+    <button type="button" id="focus" class="icon-button" data-icon="focus" title="聚焦当前浪 · F" aria-label="聚焦当前浪" aria-pressed="true"></button>
+    <button type="button" id="cycle" class="icon-button" data-icon="cycle" title="查看近期嵌套周期" aria-label="查看近期嵌套周期" aria-pressed="true"></button>
+    <button type="button" id="history" class="icon-button" data-icon="history" title="查看全历史" aria-label="查看全历史" aria-pressed="false"></button>
+    <button type="button" id="refresh" class="icon-button" data-icon="refresh" title="刷新行情 · R" aria-label="刷新行情"></button>
+    <button type="button" id="export" class="icon-button" data-icon="camera" title="导出高清 PNG" aria-label="导出高清 PNG"></button>
+    <button type="button" id="settings-open" class="icon-button" data-icon="settings" title="参数设置" aria-label="参数设置"></button>
+    <button type="button" id="theme" class="icon-button" data-icon="moon" title="切换深浅色 · D" aria-label="切换深浅色" aria-pressed="false"></button>
+    <button type="button" id="analysis-toggle" class="icon-button" data-icon="rail" title="切换分析面板" aria-label="切换分析面板" aria-pressed="false"></button>
+  </div>
+</header>
+<main class="workbench">
+  <div id="notice" class="notice" role="status" hidden></div>
+  <div class="layout" data-rail="open">
+    <section class="workspace" aria-label="看盘图表">
+      <figure id="wave-sheet" class="chart-sheet" aria-label="波浪与斐波那契">
+        <div class="chart-info">
+          <div class="instrument-line"><h1 id="ticker">SPY</h1><span id="security-name"></span><strong id="price"></strong><span id="forming" class="forming" hidden></span></div>
+          <div id="chain" class="chain"></div>
+          <div id="hourly-source" class="secondary" hidden></div>
+          <div id="ohlc" class="ohlc"></div>
+        </div>
+        <div id="chart" class="chart" aria-label="K 线与浪型交互图">
+          <div id="anchor" class="anchor" hidden><span></span></div>
+          <p id="chart-message" class="chart-message">正在读取行情…</p>
+        </div>
+        <figcaption class="legend">
+          <label class="layer-toggle"><input type="checkbox" id="show-skeleton" checked><i class="swatch skeleton"></i>大一级主浪</label>
+          <label class="layer-toggle"><input type="checkbox" id="show-fibonacci" checked><i class="swatch fib"></i>斐波那契标尺</label>
+          <span id="as-of" class="secondary">正在读取行情…</span>
+          <span class="attribution"><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></span>
+        </figcaption>
+      </figure>
+    </section>
+    <aside class="rail" aria-label="多周期分析">
+      <p id="chart-label" class="chart-label" hidden></p>
+      <section>
+        <div class="section-title"><h2 id="hierarchy-title">周期串联</h2><span id="highest" class="secondary"></span></div>
+        <div id="hierarchy" class="hierarchy"></div>
+        <p id="coverage" class="coverage secondary" hidden></p>
+      </section>
+      <section class="scenario-section">
+        <div class="section-title"><h2>走势方案</h2><span id="scenario-frame" class="secondary"></span></div>
+        <div id="fib-summary" class="fib-summary" hidden>
+          <p id="fib-anchor"></p>
+          <p id="fib-position"></p>
+        </div>
+        <div id="scenarios" class="scenarios"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+<dialog id="settings" class="settings">
+  <form id="config" method="dialog">
+    <div class="section-title"><h2>参数设置</h2><button id="settings-close" type="button">关闭</button></div>
+    <div class="preset-switch" role="group" aria-label="拐点灵敏度">
+      <button type="button" data-preset="fine">精细</button>
+      <button type="button" data-preset="standard">标准</button>
+      <button type="button" data-preset="macro">宏观</button>
+    </div>
+    <fieldset>
+      <legend>ATR(14) 反转倍数</legend>
+      <div class="param-grid">
+        <label>季线 3M<input type="number" name="k3m" min="0.2" max="8" step="0.1" required></label>
+        <label>月线 1M<input type="number" name="k1m" min="0.2" max="8" step="0.1" required></label>
+        <label>周线 1W<input type="number" name="k1w" min="0.2" max="8" step="0.1" required></label>
+        <label>日线 1D<input type="number" name="k1d" min="0.2" max="8" step="0.1" required></label>
+        <label>4 小时 4H<input type="number" name="k4h" min="0.2" max="8" step="0.1" required></label>
+        <label>1 小时 1H<input type="number" name="k1h" min="0.2" max="8" step="0.1" required></label>
+      </div>
+    </fieldset>
+    <label class="param-row">最小拐点间隔（根）<input type="number" name="min_gap" min="1" max="20" required></label>
+    <label class="check"><input type="checkbox" name="etf_overlap">允许 ETF 轻微重叠</label>
+    <label class="param-row">K 线配色
+      <select name="palette">
+        <option value="us">绿涨红跌</option>
+        <option value="cn">红涨绿跌</option>
+      </select>
+    </label>
+    <div class="dialog-actions"><button type="button" id="reset">恢复默认</button><button class="primary" type="submit">应用参数</button></div>
+  </form>
+</dialog>
+</body>
+</html>

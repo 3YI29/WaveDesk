@@ -1,0 +1,12 @@
+provider: yahoo
+
+yahoo:
+  hourly_symbols: [SPY, QQQ]
+  enable_futures_overnight: true
+
+csv:
+  calendar: XNYS
+  supports_24h: false
+
+custom:
+  class: backend.providers.custom_template:CustomProvider
