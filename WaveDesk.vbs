@@ -16,7 +16,7 @@ runEnv("PIP_CACHE_DIR") = data & "\pip_cache"
 py = path & "\.venv\Scripts\pythonw.exe"
 runSetup = True
 If fs.FileExists(py) Then
-    code = sh.Run(q & path & "\.venv\Scripts\python.exe" & q & " -c " & q & "import websockets, fastapi, uvicorn, pandas, yfinance, exchange_calendars, yaml; assert tuple(map(int, uvicorn.__version__.split('.')[:2])) >= (0, 55)" & q, 0, True)
+    code = sh.Run(q & path & "\.venv\Scripts\python.exe" & q & " -c " & q & "import websockets, fastapi, uvicorn, pandas, yfinance, exchange_calendars, yaml, requests, socks; assert tuple(map(int, uvicorn.__version__.split('.')[:2])) >= (0, 55)" & q, 0, True)
     runSetup = (code <> 0)
 End If
 If runSetup Then

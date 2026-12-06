@@ -6,6 +6,7 @@ import sys
 import httpx
 import pandas as pd
 import pytest
+import requests
 
 from backend.data import HistoryUnavailable, HistoryStore
 from backend.main import create_app
@@ -13,6 +14,7 @@ from backend.providers.base import BaseDataProvider
 from backend.providers.config import create_store
 from backend.providers.custom_template import CustomProvider
 from backend.providers.yahoo import YahooProvider, merge_overnight
+from backend.providers import yahoo_chart
 
 
 def candles(index, closes):
@@ -98,6 +100,92 @@ def test_proxy_uses_only_closed_matching_hours_and_never_fabricates_volume():
     assert output.loc[times[2], "open"] == 110
     assert output.loc[times[2], "volume"] == 0
     assert sources.loc[times[2]] == "futures_proxy"
+
+
+def test_yahoo_manual_proxy_overrides_windows_proxy_and_keeps_cache(tmp_path, monkeypatch):
+    system = {"https": "http://127.0.0.1:8123", "ftp": "http://127.0.0.1:8124"}
+    monkeypatch.setattr(yahoo_chart.request, "getproxies_registry", lambda: system, raising=False)
+    monkeypatch.delenv("WAVEDESK_PROVIDER", raising=False)
+    config = tmp_path / "config.yaml"
+    config.write_text('proxy: ""', encoding="utf-8")
+    automatic = create_store(config, tmp_path)
+    assert automatic.provider.proxies == {"https": system["https"]}
+
+    config.write_text('proxy: "http://127.0.0.1:7890"', encoding="utf-8")
+    explicit = create_store(config, tmp_path)
+    assert explicit.path == automatic.path
+    assert explicit.provider.proxies == dict.fromkeys(("http", "https"), "http://127.0.0.1:7890")
+
+
+def test_yahoo_has_adjusted_daily_fallback_and_second_host_on_429(monkeypatch):
+    calls = []
+    ticker_calls = []
+
+    class LimitedTicker:
+        def history(self, **options):
+            raise RuntimeError("yfinance rate limited")
+
+    def ticker(symbol):
+        from backend.providers.yahoo import yf
+        ticker_calls.append((symbol, yf.config.network.proxy))
+        return LimitedTicker()
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        response = requests.Response()
+        response.status_code = 429 if "query1." in url else 200
+        response._content = b'''{"chart":{"error":null,"result":[{"meta":{"instrumentType":"ETF"},
+            "timestamp":[1735839000,1735925400],"indicators":{"quote":[{"open":[100,108],
+            "high":[112,111],"low":[98,104],"close":[110,109],"volume":[500,600]}],
+            "adjclose":[{"adjclose":[55,109]}]}}]}}'''
+        return response
+
+    monkeypatch.setattr("backend.providers.yahoo.yf.Ticker", ticker)
+    monkeypatch.setattr(yahoo_chart.requests, "get", get)
+    provider = YahooProvider(proxy="http://127.0.0.1:7890")
+    bars = provider.fetch_daily("SPY")
+    assert ticker_calls == [("SPY", provider.proxies)]
+    assert [url.split("/")[2] for url, _ in calls] == list(yahoo_chart.HOSTS)
+    options = calls[-1][1]
+    assert options["proxies"] == provider.proxies
+    assert "Mozilla/5.0" in options["headers"]["User-Agent"]
+    assert options["params"]["period2"] - options["params"]["period1"] == 99 * 365 * 86400
+    assert options["params"]["includePrePost"] == "false"
+    assert str(bars.index[0].date()) == "2025-01-02" and bars.attrs["asset_type"] == "ETF"
+    assert bars.iloc[0].to_dict() == dict(open=50, high=56, low=49, close=55, volume=500)
+
+
+def test_unavailable_yahoo_has_actionable_help(monkeypatch):
+    def failure(*_args, **_kwargs):
+        raise requests.Timeout("test")
+
+    monkeypatch.setattr("backend.providers.yahoo.yf.Ticker", failure)
+    monkeypatch.setattr(yahoo_chart.requests, "get", failure)
+    with pytest.raises(HistoryUnavailable, match=r"TUN.*config\.yaml.*proxy"):
+        YahooProvider().fetch_hourly("QQQ")
+
+
+def test_yahoo_chart_drops_irregular_live_quote_and_keeps_ext_hours(monkeypatch):
+    utc = pd.to_datetime(["2025-01-02T13:00:00Z", "2025-01-02T14:00:00Z", "2025-01-02T14:59:57Z"])
+    result = {"chart": {"error": None, "result": [{"meta": {"instrumentType": "ETF"},
+              "timestamp": [int(t.timestamp()) for t in utc], "indicators": {
+                  "quote": [dict(open=[100, 101, 102], high=[100, 101, 102],
+                                 low=[100, 101, 102], close=[100, 101, 102], volume=[0, 0, 1])]}}]}}
+
+    def get(_url, **options):
+        params = options["params"]
+        assert params["includePrePost"] == "true" and params["interval"] == "1h"
+        assert 729 * 86400 < params["period2"] - params["period1"] < 730 * 86400
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: result)
+
+    def unavailable(_symbol):
+        raise OSError("test")
+
+    monkeypatch.setattr("backend.providers.yahoo.yf.Ticker", unavailable)
+    monkeypatch.setattr(yahoo_chart.requests, "get", get)
+    bars = YahooProvider().fetch_hourly("SPY")
+    assert list(bars.index) == list(utc[:2])
+    assert set(bars.attrs["sources"].values()) == {"yahoo_etf"}
 
 
 def test_custom_constructor_is_loaded_and_isolated(tmp_path, monkeypatch):

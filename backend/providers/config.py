@@ -27,7 +27,8 @@ def create_store(config_path=None, data_root=DATA):
     if selection == "yahoo":
         from .yahoo import YahooProvider
         provider = YahooProvider(hourly_symbols=tuple(map(symbol_of, options.get("hourly_symbols", ["SPY", "QQQ"]))),
-                                 enable_futures_overnight=options.get("enable_futures_overnight", False) is True)
+                                 enable_futures_overnight=options.get("enable_futures_overnight", False) is True,
+                                 proxy=(config.get("proxy") or "").strip())
     elif selection == "csv":
         from .csv import CSVProvider
         provider = CSVProvider(data_root / "csv", calendar=options.get("calendar", "XNYS"),

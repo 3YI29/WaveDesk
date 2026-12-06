@@ -37,6 +37,12 @@ macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名
 
 默认已开启这项补齐，4H 和 1H 会显示数据源能覆盖的全天时段。映射柱是期货代理价，休市、维护或上游缺报价时留空。只想看 Yahoo 提供的 ETF 行情，可在 `config.yaml` 把 `yahoo.enable_futures_overnight` 改为 `false`，然后重启。
 
+### 浏览器能上网，WaveDesk 却拉不到行情
+
+在 `config.yaml` 顶层填入 `proxy: "http://127.0.0.1:7890"`，端口改为代理软件实际使用的端口，然后重启。Windows 留空时优先读取已启用的系统代理。只使用浏览器扩展或自动代理脚本时，可手动填写本地代理地址，或检查代理的 TUN 模式是否覆盖 WaveDesk。macOS 和 Linux 也可使用 `HTTPS_PROXY`。
+
+首选连接失败时，WaveDesk 会依次尝试 Yahoo 的两个 Chart 接口。若刷新失败但有本地缓存，图表会继续显示已保存的行情。上游限流时可稍后再试。
+
 ## 接入自己的数据源
 
 在 `config.yaml` 设置 `provider`，或用环境变量 `WAVEDESK_PROVIDER` 覆盖。每种数据源使用独立缓存，均位于项目的 `data/`。

@@ -1,5 +1,6 @@
 provider: yahoo
 app_browser: default
+proxy: ""
 
 yahoo:
   hourly_symbols: [SPY, QQQ]
