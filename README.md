@@ -29,6 +29,12 @@ WaveDesk 不捆绑浏览器内核。双击便携程序或运行源码启动器�
 
 macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名与公证。核对来源和校验值后，旧版系统可能支持在 Finder 右键「打开」。若系统提供「仍要打开」，可按 [Apple 官方指南](https://support.apple.com/zh-cn/102445) 对该应用单独确认。Windows 如果连 EXE 本身都被系统策略拦截，请按系统或组织的规则处理。
 
+### 更新 WaveDesk
+
+从 v1.0.6 起，打开 WaveDesk 后会在后台检查 GitHub Release。若有新版，顶部会显示「有新版」。选择「一键自动更新」后才会下载，程序会核对安装包的大小和 SHA-256，再重启。自动更新适用于对应架构的便携版，需要对原安装目录有写权限。
+
+手动更新时，先关闭 WaveDesk，保留原目录的 `data/` 和 `config.yaml`，再用新版替换程序文件。macOS 的用户数据和自定义配置位于 `~/Library/Application Support/WaveDesk`，替换 `.app` 即可。v1.0.5 及以前的版本请先手动升到支持更新的版本。源码启动也可以通过提醒打开下载页。
+
 开发者可用 `python -m pip install -r requirements-dev.txt` 安装测试依赖，再执行 `python -m pytest`。测试使用合成行情，无需联网。
 
 ## 不用富途 OpenD，怎么看 SPY 和 QQQ 的夜盘

@@ -37,8 +37,8 @@ class TabSession:
                 self.closed.set()
             return self.closed.is_set()
 
-    def wait(self, is_alive):
-        while is_alive() and not self.expired():
+    def wait(self, is_alive, hold=lambda: False):
+        while is_alive() and not self.closed.is_set() and (hold() or not self.expired()):
             self.closed.wait(.1)
 
     def preferences(self):

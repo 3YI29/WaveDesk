@@ -1,12 +1,14 @@
 """Desktop and browser frontends for the same localhost service."""
+from contextlib import closing
+from http.client import HTTPConnection
 import json
 import logging
 import os
+from pathlib import Path
 import socket
 import sys
 from threading import Thread
 from time import monotonic, sleep
-from urllib.request import ProxyHandler, build_opener
 
 import uvicorn
 from backend.browser import open_browser
@@ -62,16 +64,20 @@ class LocalServer:
 
 
 def smoke_check(url, symbol=None):
-    http = build_opener(ProxyHandler({}))
-    with http.open(url + "/api/health", timeout=5) as response:
-        if json.load(response).get("app") != "WaveDesk":
-            raise RuntimeError("Unexpected HTTP server")
-    with http.open(url + "/static/app.js", timeout=5) as response:
-        if not response.read(1):
-            raise RuntimeError("Application static assets are missing")
+    def get(path, timeout=5):
+        with closing(HTTPConnection(url.removeprefix("http://"), timeout=timeout)) as client:
+            client.request("GET", path)
+            with client.getresponse() as response:
+                if response.status != 200:
+                    raise RuntimeError(f"WaveDesk self-test returned HTTP {response.status} for {path}")
+                return response.read()
+
+    if json.loads(get("/api/health")).get("app") != "WaveDesk":
+        raise RuntimeError("Unexpected HTTP server")
+    if not get("/static/app.js"):
+        raise RuntimeError("Application static assets are missing")
     if symbol:
-        with http.open(url + "/api/waves/" + symbol, timeout=90) as response:
-            waves = json.load(response)
+        waves = json.loads(get("/api/waves/" + symbol, timeout=90))
         if waves.get("symbol") != symbol or not waves.get("levels", {}).get("1D"):
             raise RuntimeError("No daily data for " + symbol)
         logging.info("%s levels: %s", symbol, ", ".join(waves["levels"]))
@@ -79,22 +85,32 @@ def smoke_check(url, symbol=None):
 
 def run_desktop(directory, args=()):
     from backend.main import create_app
+    from backend.updates import ReleaseUpdater, cleanup_update
 
     session = TabSession(directory)
     app = create_app()
     session.install(app)
+    updater = ReleaseUpdater(directory, session.closed.set)
+    updater.install_routes(app)
     with LocalServer(app) as server:
         logging.info("WaveDesk available at %s", server.url)
         if args and args[0] == "--self-test":
             smoke_check(server.url, args[1] if len(args) > 1 else None)
             return
         session.arm()
+        if len(args) == 2 and args[0] == "--update-ready":
+            smoke_check(server.url)
+            cleanup_update(directory, Path(args[1]))
+        updater.check()
         Thread(target=open_browser, args=(server.url, directory), daemon=True).start()
-        session.wait(server.thread.is_alive)
+        session.wait(server.thread.is_alive, updater.busy)
 
 
 def main():
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--update-helper":
+            from backend.updates import helper_main
+            return helper_main(Path(sys.argv[2]))
         configure_runtime()
         logging.basicConfig(filename=DATA / "desktop.log", encoding="utf-8", level=logging.INFO)
         if sys.stderr is None:

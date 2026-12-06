@@ -1,9 +1,11 @@
 """Build a self-contained release archive on the target operating system."""
 import importlib.metadata
+import json
 import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -43,6 +45,8 @@ def run(*args):
 def main(tag, output):
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][a-zA-Z0-9.-]+)?", tag):
         raise SystemExit("Expected a version tag such as v1.0.1")
+    if tag != runpy.run_path(ROOT / "backend" / "version.py")["VERSION"]:
+        raise SystemExit("The release tag must match backend/version.py")
     label, arch, archive_type = TARGETS[sys.platform]
     if platform.machine().lower() != arch:
         raise SystemExit(f"{label} requires {arch}; got {platform.machine()}")
@@ -87,6 +91,12 @@ def main(tag, output):
     for name in ("README.md", "LICENSE"):
         shutil.copyfile(ROOT / name, staging / name)
     license_notices(staging)
+    if not is_mac:
+        # The updater only removes files owned by an earlier release.
+        program_files = sorted(p.relative_to(staging).as_posix() for p in staging.rglob("*")
+                               if (p.is_file() or p.is_symlink())
+                               and p.relative_to(staging).parts[0] not in ("data", "config.yaml", "config.yml"))
+        (staging / "wavedesk-program.json").write_text(json.dumps({"files": program_files}), encoding="utf-8")
     archive = output / f"WaveDesk-{tag.removeprefix('v')}-{label}"
     if is_mac:
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(staging), str(archive) + ".zip")

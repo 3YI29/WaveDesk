@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/vendor/lightweight-charts.js"></script>
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/update.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -23,6 +24,7 @@
   </div>
   <div id="frames" class="frames" role="group" aria-label="周期"></div>
   <div class="actions">
+    <button type="button" id="release-update" class="update-pill" hidden></button>
     <button type="button" id="focus" class="icon-button" data-icon="focus" title="聚焦当前浪 · F" aria-label="聚焦当前浪" aria-pressed="true"></button>
     <button type="button" id="cycle" class="icon-button" data-icon="cycle" title="查看近期嵌套周期" aria-label="查看近期嵌套周期" aria-pressed="true"></button>
     <button type="button" id="history" class="icon-button" data-icon="history" title="查看全历史" aria-label="查看全历史" aria-pressed="false"></button>
@@ -104,6 +106,19 @@
     </label>
     <div class="dialog-actions"><button type="button" id="reset">恢复默认</button><button class="primary" type="submit">应用参数</button></div>
   </form>
+</dialog>
+<dialog id="update-dialog" class="settings" aria-labelledby="update-title">
+  <form method="dialog" class="section-title">
+    <h2 id="update-title">WaveDesk 更新</h2>
+    <button type="submit">关闭</button>
+  </form>
+  <p>自动更新完成后会重新打开 WaveDesk，保留行情和设置。</p>
+  <p>手动更新时，先保留原来的 <code>data/</code> 和 <code>config.yaml</code>，再解压覆盖程序文件。</p>
+  <p id="update-status" class="secondary" role="status"></p>
+  <div class="dialog-actions">
+    <button type="button" class="primary" id="update-install">一键自动更新</button>
+    <a id="update-download" href="https://github.com/3YI29/WaveDesk/releases" target="_blank" rel="noopener noreferrer">手动打开下载页</a>
+  </div>
 </dialog>
 </body>
 </html>

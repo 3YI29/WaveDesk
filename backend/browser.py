@@ -29,8 +29,8 @@ def chromium_browsers():
             yield Path(executable)
 
 
-def start_external(args):
-    env = os.environ.copy()
+def start_external(args, *, env=None, **options):
+    env = os.environ.copy() if env is None else env.copy()
     frozen = getattr(sys, "frozen", False)
     if frozen and sys.platform.startswith("linux"):
         original = env.pop("LD_LIBRARY_PATH_ORIG", None)
@@ -43,10 +43,10 @@ def start_external(args):
         # Browsers must resolve their own DLLs, not the PyInstaller bundle's.
         kernel.SetDllDirectoryW(None)
         try:
-            return subprocess.Popen(args, env=env)
+            return subprocess.Popen(args, env=env, **options)
         finally:
             kernel.SetDllDirectoryW(sys._MEIPASS)
-    return subprocess.Popen(args, env=env)
+    return subprocess.Popen(args, env=env, **options)
 
 
 def open_browser(url, directory):

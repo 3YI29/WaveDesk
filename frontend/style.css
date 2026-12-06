@@ -42,6 +42,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .icon-button:hover, .search button:hover { color: var(--ink); background: var(--raised); }
 [data-icon] svg { display: block; width: 17px; height: 17px; }
 .actions { justify-content: flex-end; gap: 5px; }
+.update-pill { flex: none; border-radius: 999px; padding: 3px 8px; font-size: 11px; color: var(--blue); background: var(--blue-bg); }
+#update-dialog p { margin-top: 12px; }
+#update-dialog a { align-self: center; font-weight: 600; color: var(--blue); }
 .quick { white-space: nowrap; overflow: hidden; gap: 2px; }
 .quick button { border: 0; font-size: 12px; padding: 5px 6px; background: transparent; }
 .quick button:hover, .quick button[aria-pressed="true"] { color: var(--ink); background: var(--raised); }
