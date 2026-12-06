@@ -34,7 +34,7 @@ if /i "%~1"=="--desktop-install" (
     if errorlevel 1 goto fail
     exit /b 0
 )
-".venv\Scripts\python.exe" -c "import fastapi, uvicorn, pandas, numpy, yfinance, exchange_calendars, tzdata, yaml" >nul 2>&1
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, pandas, numpy, yfinance, exchange_calendars, tzdata, yaml, websockets; assert tuple(map(int, uvicorn.__version__.split('.')[:2])) >= (0, 55)" >nul 2>&1
 if errorlevel 1 (
     ".venv\Scripts\python.exe" -m pip install -r requirements.txt
     if errorlevel 1 goto fail

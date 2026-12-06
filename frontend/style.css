@@ -168,3 +168,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .layout[data-rail="open"] { display: grid; grid-template-columns: minmax(0, 1fr) 330px; }
   .layout[data-rail="open"] .rail { position: relative; width: auto; }
 }
+
+.exit-service { flex: none; margin-inline-start: 4px; padding: 4px 7px; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.exit-service:disabled { opacity: .6; cursor: default; }

@@ -23,9 +23,9 @@ WaveDesk 是一个运行在本机的纯波浪看盘工具。用季线、月线�
 | macOS Apple Silicon | `macOS-arm64.zip`。应用数据写入 `~/Library/Application Support/WaveDesk`。 | 先装 Python 3.10+，在项目目录运行 `sh start_wave_desk.sh`。Intel Mac 可用源码方式。 |
 | Linux x64 | `Linux-x64.tar.gz`。使用桌面会话和系统浏览器。旧发行版若遇到 glibc 版本不兼容，可使用源码方式。 | 先装 Python 3.10+ 和系统的 venv 组件，在项目目录运行 `sh start_wave_desk.sh`。 |
 
-便携版优先用 Edge 或 Chrome 的独立应用窗口，找不到时打开系统默认浏览器。独立应用窗口关闭后，本地服务随之退出。若打开的是已有浏览器标签页，服务会继续运行，可在终端按 Ctrl+C，或从任务管理器退出。Windows 和 Linux 便携版将日志与缓存放在解压目录的 `data/`。便携版也支持在应用数据目录内放置 `config.yaml` 覆盖默认设置。
+WaveDesk 不捆绑浏览器内核。双击便携程序或运行源码启动器，会启动本地服务，再用你的系统默认浏览器打开。关闭全部 WaveDesk 标签页后，本地服务会在 10 秒后自行退出。想马上结束，可以点页面顶部的「退出服务」，同次启动打开的所有标签页会一起停止。浏览器尚未打开时，程序最多等 60 秒。
 
-源码启动会创建 `.venv` 并安装依赖。可用时，Windows 源码版使用 WebView2，macOS 使用 Cocoa/WebKit。已有 GTK/WebKit 和 pywebview 的 Linux 环境可使用原生窗口，初始化失败时自动转浏览器。Windows 中文路径主动使用浏览器窗口，避开已知的 [.NET 加载器路径问题](https://github.com/pythonnet/clr-loader/issues/59)。
+在 `config.yaml` 中，`app_browser: default` 和 `auto` 都使用系统默认浏览器。若希望单独指定 Chrome，可以设置 `app_browser: chrome`。找不到 Chrome 时仍使用默认浏览器。Windows 和 Linux 便携版将日志与缓存放在解压目录的 `data/`。便携版支持在应用数据目录内放置 `config.yaml` 覆盖默认设置。源码启动会创建 `.venv` 并安装 Python 依赖。
 
 macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名与公证。核对来源和校验值后，旧版系统可能支持在 Finder 右键「打开」。若系统提供「仍要打开」，可按 [Apple 官方指南](https://support.apple.com/zh-cn/102445) 对该应用单独确认。Windows 如果连 EXE 本身都被系统策略拦截，请按系统或组织的规则处理。
 

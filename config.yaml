@@ -1,4 +1,5 @@
 provider: yahoo
+app_browser: default
 
 yahoo:
   hourly_symbols: [SPY, QQQ]

@@ -1,12 +1,17 @@
 """Verify portable paths, browser fallback, and localhost server lifetime."""
-import subprocess
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from websockets.sync.client import connect
 
 import pytest
 
 import desktop_app as desktop
 from backend import browser
-from backend.main import app
+from backend.main import app, create_app
 from backend.paths import data_directory
+from backend.session import TabSession
 
 
 @pytest.mark.parametrize(("platform", "frozen", "parts"), [
@@ -20,55 +25,60 @@ def test_data_paths(tmp_path, platform, frozen, parts):
     assert data_directory(root, platform, frozen, tmp_path) == tmp_path.joinpath(*parts)
 
 
-def test_windows_unicode_path_skips_netfx(monkeypatch, tmp_path):
-    # Replace the module's view of OS without changing pathlib's platform detection.
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(desktop, "os", SimpleNamespace(name="nt", environ={}))
-    monkeypatch.setattr(desktop, "ROOT", tmp_path / "安装程序")
-    assert desktop.native_enabled() is False
-
-
-@pytest.mark.parametrize("error", [ImportError("webview"), RuntimeError("CLR initialization")])
-def test_fallback_keeps_live_server(monkeypatch, tmp_path, error):
-    monkeypatch.setattr(desktop, "native_enabled", lambda: True)
-
-    def fail(*_args):
-        raise error
-
-    class Browser:
-        def wait(self):
-            desktop.smoke_check(self.url)
-
-    def open_fallback(url, profile):
-        assert tmp_path in profile.parents
-        assert url.startswith("http://127.0.0.1:")
-        fallback = Browser()
-        fallback.url = url
-        return fallback
-
-    monkeypatch.setattr(desktop, "run_native", fail)
-    monkeypatch.setattr(desktop, "open_browser", open_fallback)
-    desktop.run_desktop(tmp_path / "安装程序")
-
-
-def test_app_mode_and_browser_handoff(monkeypatch, tmp_path):
-    chrome = tmp_path / "浏览器"
+@pytest.mark.parametrize("mode", ["default", "auto", "chrome"])
+def test_browser_selection(monkeypatch, tmp_path, mode):
+    directory = tmp_path / "安装程序"
+    directory.mkdir()
+    (directory / "config.yaml").write_text(f"app_browser: {mode}", encoding="utf-8")
+    chrome = directory / "chrome"
     chrome.touch()
-    monkeypatch.setattr(browser, "chromium_browsers", lambda: iter([chrome]))
+    url = "http://127.0.0.1:8765"
+    calls = []
     monkeypatch.delenv("WAVEDESK_NO_BROWSER", raising=False)
+    monkeypatch.setattr(browser.webbrowser, "open", lambda url: calls.append(url) or True)
+    monkeypatch.setattr(browser, "chromium_browsers", lambda: iter([chrome]))
+    monkeypatch.setattr(browser, "start_external", lambda args: calls.append(args))
+    browser.open_browser(url, directory)
+    assert calls == ([[str(chrome), url]] if mode == "chrome" else [url])
 
-    class Child:
-        def wait(self, *, timeout):
-            raise subprocess.TimeoutExpired("browser", timeout)
 
-    def start(args):
-        assert f"--user-data-dir={tmp_path}" in args
-        assert "--app=http://127.0.0.1:8765" in args
-        return Child()
+def test_multiple_browser_tabs_keep_service_alive(tmp_path):
+    session = TabSession(tmp_path, idle_timeout=.15)
+    session.arm()
+    app = create_app()
+    session.install(app)
+    with desktop.LocalServer(app) as server:
+        url = server.url.replace("http:", "ws:") + "/api/session/tab"
+        with connect(url, origin=server.url):
+            with connect(url, origin=server.url):
+                pass
+            assert session.tabs == 1
+            assert not session.expired()
+        watcher = Thread(target=session.wait, args=(server.thread.is_alive,), daemon=True)
+        watcher.start()
+        watcher.join(2)
+        assert session.closed.is_set()
+    assert not server.thread.is_alive()
 
-    monkeypatch.setattr(browser, "start_external", start)
-    assert isinstance(browser.open_browser("http://127.0.0.1:8765", tmp_path), Child)
+
+def test_shutdown_requires_local_origin_and_closes_open_tabs(tmp_path):
+    session = TabSession(tmp_path)
+    app = create_app()
+    session.install(app)
+    with desktop.LocalServer(app) as server:
+        with connect(server.url.replace("http:", "ws:") + "/api/session/tab",
+                     origin=server.url):
+            stop = server.url + "/api/shutdown"
+            request = Request(stop, method="POST", headers={"Origin": "https://example.org"})
+            with pytest.raises(HTTPError) as exc:
+                urlopen(request, timeout=2)
+            assert exc.value.code == 403
+            assert not session.closed.is_set()
+            request = Request(stop, method="POST", headers={"Origin": server.url})
+            with urlopen(request, timeout=2) as response:
+                assert response.status == 200
+            assert session.closed.is_set()
+    assert not server.thread.is_alive()
 
 
 def test_bundle_smoke_path():

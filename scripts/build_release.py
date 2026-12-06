@@ -55,7 +55,7 @@ def main(tag, output):
         "--workpath", str(output / "work"), "--specpath", str(output),
         "--add-data", f"{ROOT / 'frontend'}:frontend",
         "--add-data", f"{ROOT / 'config.yaml'}:.",
-        "--exclude-module", "webview",
+        "--hidden-import", "uvicorn.protocols.websockets.websockets_sansio_impl",
         "--collect-submodules", "backend.providers",
         "--collect-data", "exchange_calendars", "--collect-data", "tzdata",
     ]

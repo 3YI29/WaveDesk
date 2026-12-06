@@ -13,7 +13,6 @@ def data_directory(root, platform, frozen, home):
 
 DATA = data_directory(ROOT, sys.platform, getattr(sys, "frozen", False), Path.home())
 EXPORTS = DATA / "exports"
-WEBVIEW_CACHE = DATA / "webview2_cache"
 YF_CACHE = DATA / "yf_cache"
 
 

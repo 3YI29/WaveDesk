@@ -45,7 +45,7 @@ let view;
 let requestId = 0;
 const backgroundRefreshes = new Map();
 let rangeToRestore = null;
-let desktopApi;
+let managedSession = false;
 let saveQueue = Promise.resolve();
 let noticeTimer;
 
@@ -65,10 +65,10 @@ function restorePreferences(saved) {
 function save() {
   const preferences = {settings: {...state.settings}, theme: state.theme, symbol: state.symbol,
     frame: state.frame, skeleton: state.skeleton, fibonacci: state.fibonacci, waveSettingsVersion: 1};
-  if (desktopApi) {
-    saveQueue = saveQueue.then(() => desktopApi.save_preferences(preferences))
-      .catch(() => notice("桌面设置保存失败。", true));
-    return;
+  if (managedSession) {
+    saveQueue = saveQueue.then(() => fetch("/api/session/preferences", {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(preferences),
+    })).catch(() => {});
   }
   try {
     localStorage.setItem("wavedesk", JSON.stringify(preferences));
@@ -1079,21 +1079,69 @@ document.addEventListener("keydown", (event) => {
   else byId(control).click();
 });
 
-async function start() {
-  try {
-    if (new URLSearchParams(location.search).has("desktop")) {
-      if (!window.pywebview?.api) {
-        await new Promise((resolve) => {
-          window.addEventListener("pywebviewready", resolve, {once: true});
-          setTimeout(resolve, 5000);
-        });
-      }
-      desktopApi = window.pywebview?.api;
+function manageTabs() {
+  const exit = byId("exit-service");
+  let connection;
+  let retry;
+  let leaving = false;
+  let stopped = false;
+
+  function connect() {
+    if (leaving || stopped || connection) return;
+    const url = new URL("/api/session/tab", location.href);
+    url.protocol = "ws:";
+    connection = new WebSocket(url);
+    connection.addEventListener("close", () => {
+      connection = undefined;
+      if (!leaving && !stopped) retry = setTimeout(connect, 1000);
+    });
+  }
+
+  window.addEventListener("pagehide", () => {
+    leaving = true;
+    clearTimeout(retry);
+    connection?.close();
+  });
+  window.addEventListener("pageshow", () => {
+    leaving = false;
+    connect();
+  });
+  exit.addEventListener("click", async () => {
+    exit.disabled = true;
+    try {
+      const response = await fetch("/api/shutdown", {method: "POST"});
+      if (!response.ok) throw new Error();
+      stopped = true;
+      clearTimeout(retry);
+      connection?.close();
+      exit.textContent = "服务已退出";
+      byId("notice").textContent = "WaveDesk 已退出。重新启动 WaveDesk 即可继续看盘。";
+      byId("notice").hidden = false;
+    } catch (_) {
+      exit.disabled = false;
+      byId("notice").textContent = "退出未确认。可以关闭全部 WaveDesk 标签页。";
+      byId("notice").hidden = false;
     }
-    const saved = desktopApi ? await desktopApi.load_preferences()
-      : JSON.parse(localStorage.getItem("wavedesk") || "{}");
-    restorePreferences(saved);
-  } catch (_) { /* start with defaults if preferences cannot be read */ }
+  });
+  exit.hidden = false;
+  connect();
+}
+
+async function start() {
+  let local = {};
+  try {
+    local = JSON.parse(localStorage.getItem("wavedesk") || "{}");
+  } catch (_) { /* preferences are optional */ }
+  try {
+    const response = await fetch("/api/session", {cache: "no-store"});
+    if (response.ok) {
+      const {preferences} = await response.json();
+      managedSession = true;
+      manageTabs();
+      local = {...local, ...preferences};
+    }
+  } catch (_) { /* direct API development can run without a managed session */ }
+  restorePreferences(local);
   initChart();
   setRange("cycle", false);
   fetchWaves(state.symbol);

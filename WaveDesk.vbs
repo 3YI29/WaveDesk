@@ -13,11 +13,10 @@ Set runEnv = sh.Environment("Process")
 runEnv("TEMP") = scratch
 runEnv("TMP") = scratch
 runEnv("PIP_CACHE_DIR") = data & "\pip_cache"
-runEnv("WEBVIEW2_USER_DATA_FOLDER") = data & "\webview2_cache"
 py = path & "\.venv\Scripts\pythonw.exe"
 runSetup = True
 If fs.FileExists(py) Then
-    code = sh.Run(q & path & "\.venv\Scripts\python.exe" & q & " -c " & q & "import webview, fastapi, uvicorn, pandas, yfinance, exchange_calendars, yaml" & q, 0, True)
+    code = sh.Run(q & path & "\.venv\Scripts\python.exe" & q & " -c " & q & "import websockets, fastapi, uvicorn, pandas, yfinance, exchange_calendars, yaml; assert tuple(map(int, uvicorn.__version__.split('.')[:2])) >= (0, 55)" & q, 0, True)
     runSetup = (code <> 0)
 End If
 If runSetup Then

@@ -8,21 +8,23 @@ import subprocess
 import sys
 import webbrowser
 
+import yaml
+
+from .paths import ROOT
+
 
 def chromium_browsers():
     if sys.platform == "win32":
         for var in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
             if folder := os.environ.get(var):
                 base = Path(folder)
-                yield base / "Microsoft/Edge/Application/msedge.exe"
                 yield base / "Google/Chrome/Application/chrome.exe"
         return
     if sys.platform == "darwin":
         for base in (Path("/Applications"), Path.home() / "Applications"):
-            yield base / "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
             yield base / "Google Chrome.app/Contents/MacOS/Google Chrome"
         return
-    for name in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         if executable := shutil.which(name):
             yield Path(executable)
 
@@ -47,32 +49,43 @@ def start_external(args):
     return subprocess.Popen(args, env=env)
 
 
-def open_browser(url, profile=None):
-    """Return a browser process when we started a dedicated app window."""
+def open_browser(url, directory):
+    """Use the system browser unless Chrome was explicitly requested."""
     if os.environ.get("WAVEDESK_NO_BROWSER") == "1":
-        return None
-    if profile is not None:
-        for executable in dict.fromkeys(chromium_browsers()):
-            if not executable.is_file():
-                continue
-            try:
-                process = start_external([
-                    str(executable), f"--user-data-dir={profile}", "--no-first-run",
-                    "--no-default-browser-check", f"--app={url}",
-                ])
-                try:
-                    status = process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    return process
-                logging.warning("App-mode browser exited during startup (%s): %s", status, executable)
-            except OSError:
-                logging.exception("Could not start app-mode browser: %s", executable)
+        return
     try:
-        opener = "open" if sys.platform == "darwin" else "xdg-open"
-        if sys.platform != "win32" and shutil.which(opener):
-            start_external([opener, url])
-        elif not webbrowser.open(url):
+        config = directory / "config.yaml"
+        if not config.is_file():
+            config = ROOT / "config.yaml"
+        options = yaml.safe_load(config.read_text(encoding="utf-8")) if config.is_file() else {}
+        mode = (options or {}).get("app_browser", "default")
+    except (OSError, ValueError, yaml.YAMLError):
+        logging.exception("Could not read browser preference")
+        mode = "default"
+    if mode == "chrome":
+        for executable in dict.fromkeys(chromium_browsers()):
+            if executable.is_file():
+                try:
+                    start_external([str(executable), url])
+                    return
+                except OSError:
+                    logging.warning("Could not open %s", executable)
+    library_path = os.environ.get("LD_LIBRARY_PATH")
+    reset_library_path = getattr(sys, "frozen", False) and sys.platform.startswith("linux")
+    if reset_library_path:
+        original = os.environ.get("LD_LIBRARY_PATH_ORIG")
+        if original is None:
+            os.environ.pop("LD_LIBRARY_PATH", None)
+        else:
+            os.environ["LD_LIBRARY_PATH"] = original
+    try:
+        if not webbrowser.open(url):
             logging.warning("Open WaveDesk manually at %s", url)
     except (OSError, webbrowser.Error):
         logging.exception("Could not open the default browser; WaveDesk is available at %s", url)
-    return None
+    finally:
+        if reset_library_path:
+            if library_path is None:
+                os.environ.pop("LD_LIBRARY_PATH", None)
+            else:
+                os.environ["LD_LIBRARY_PATH"] = library_path
