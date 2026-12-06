@@ -84,7 +84,11 @@ def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):
                 history = store.get(history.symbol, refresh=True)
                 now = clock()
             data = analyze(history, now, **config)
-            data["auto_refresh_due"] = store.name == "yahoo" and stale and not refresh
+            data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct"} and stale and not refresh
+            if history.source == "cn_direct":
+                line = history.source_detail or "国内数据源"
+                unavailable = "已自动跳过 4H/1H" if store.name == "auto" else "仅提供日线以上"
+                data["source_note"] = f"国内直连 · {line}日线（{unavailable}）"
             return data
         except HistoryUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc

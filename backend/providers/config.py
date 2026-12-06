@@ -12,23 +12,38 @@ from ..data import HistoryStore, symbol_of
 from ..paths import DATA, ROOT
 
 
+def cached_store(data_root, name, provider, options):
+    identity = sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()[:12]
+    return HistoryStore(data_root / f"quotes_{name}_{identity}.sqlite3", provider, name=name)
+
+
 def create_store(config_path=None, data_root=DATA):
     if config_path is None:
         override = data_root / "config.yaml"
         config_path = override if override.is_file() else ROOT / "config.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     config = config or {}
-    selection = os.environ.get("WAVEDESK_PROVIDER", config.get("provider", "yahoo")).strip().lower()
+    selection = os.environ.get("WAVEDESK_PROVIDER", config.get("provider", "auto")).strip().lower()
     aliases = {"custom_template": "custom"}
     selection = aliases.get(selection, selection)
-    if selection not in {"yahoo", "csv", "custom"}:
-        raise ValueError("数据源只能选 yahoo、csv 或 custom。")
+    if selection not in {"auto", "yahoo", "cn_direct", "csv", "custom"}:
+        raise ValueError("数据源只能选 auto、yahoo、cn_direct、csv 或 custom。")
     options = config.get(selection, {})
-    if selection == "yahoo":
+    if selection in {"yahoo", "auto"}:
         from .yahoo import YahooProvider
-        provider = YahooProvider(hourly_symbols=tuple(map(symbol_of, options.get("hourly_symbols", ["SPY", "QQQ"]))),
-                                 enable_futures_overnight=options.get("enable_futures_overnight", False) is True,
+        yahoo_options = config.get("yahoo", {})
+        provider = YahooProvider(hourly_symbols=tuple(map(symbol_of, yahoo_options.get("hourly_symbols", ["SPY", "QQQ"]))),
+                                 enable_futures_overnight=yahoo_options.get("enable_futures_overnight", True) is True,
                                  proxy=(config.get("proxy") or "").strip())
+        yahoo = cached_store(data_root, "yahoo", provider, yahoo_options)
+        if selection == "yahoo":
+            return yahoo
+        from .auto import AutoHistoryStore
+        from .cn_direct import ChinaDirectProvider
+        return AutoHistoryStore(yahoo, cached_store(data_root, "cn_direct", ChinaDirectProvider(), {}))
+    elif selection == "cn_direct":
+        from .cn_direct import ChinaDirectProvider
+        provider = ChinaDirectProvider()
     elif selection == "csv":
         from .csv import CSVProvider
         provider = CSVProvider(data_root / "csv", calendar=options.get("calendar", "XNYS"),
@@ -43,5 +58,4 @@ def create_store(config_path=None, data_root=DATA):
             raise ValueError("自定义数据源须继承 BaseDataProvider。")
         provider = provider_class()
         options = {**options, "class": target}
-    identity = sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()[:12]
-    return HistoryStore(data_root / f"quotes_{selection}_{identity}.sqlite3", provider, name=selection)
+    return cached_store(data_root, selection, provider, options)

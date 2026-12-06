@@ -1,4 +1,4 @@
-provider: yahoo
+provider: auto
 app_browser: default
 proxy: ""
 

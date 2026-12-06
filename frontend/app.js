@@ -768,14 +768,14 @@ function render() {
   byId("chain").textContent = info.chain || "等待确认浪型";
   const hourSource = byId("hourly-source");
   const coverage = info.hourly_coverage;
-  hourSource.hidden = !hourly;
-  hourSource.textContent = coverage?.futures_proxy ? "延长时段 · 含期货价格映射" : "时段按数据源和交易日历显示";
+  hourSource.hidden = !hourly && !info.source_note;
+  hourSource.textContent = info.source_note || (coverage?.futures_proxy ? "延长时段 · 含期货价格映射" : "时段按数据源和交易日历显示");
   for (const node of byId("quick").children) node.setAttribute("aria-pressed", String(node.dataset.symbol === state.symbol));
   for (const node of byId("frames").children) {
     const key = node.dataset.frame;
     node.setAttribute("aria-pressed", String(key === state.frame));
     node.setAttribute("aria-disabled", String(!info.levels[key]));
-    node.title = info.levels[key] ? frames[key] : "此数据源未提供该周期";
+    node.title = info.levels[key] ? frames[key] : (info.source_note || "此数据源未提供该周期");
   }
   renderPeriod();
   draw();
@@ -834,7 +834,7 @@ async function refreshSilently(snapshot, query, token) {
     if (token !== requestId) return;
     const advanced = ["observed_at", "hourly_observed_at"].some(key =>
       refreshed[key] && (!snapshot[key] || Date.parse(refreshed[key]) > Date.parse(snapshot[key])));
-    if (!advanced) {
+    if (!advanced && refreshed.source === snapshot.source) {
       if (refreshed.auto_refresh_due || refreshed.warning || refreshed.hourly_warning) {
         notice("自动刷新未完成，继续显示已缓存行情。", false, 6000);
       }
@@ -842,8 +842,12 @@ async function refreshSilently(snapshot, query, token) {
     }
     const data = query === entry.query ? refreshed : await requestWaves(symbol, query);
     if (token !== requestId) return;
-    rangeToRestore = refreshRange(data);
+    rangeToRestore = data.levels[state.frame] ? refreshRange(data) : null;
     state.data = data;
+    if (!data.levels[state.frame]) {
+      state.frame = "1D";
+      setRange("cycle", false);
+    }
     render();
     notice(waveWarnings(refreshed));
   } catch (_) {

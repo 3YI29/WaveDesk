@@ -10,7 +10,7 @@ WaveDesk 是一个运行在本机的纯波浪看盘工具。用季线、月线�
 ## 3 分钟快速上手
 
 1. 打开 [GitHub Releases](https://github.com/3YI29/WaveDesk/releases/latest)，下载与系统匹配的便携包，完整解压到可写目录。
-2. Windows x64 打开 `WaveDesk.exe`。Apple Silicon Mac 打开 `WaveDesk.app`。Linux x64 在解压目录运行 `./WaveDesk`。三个便携包均内置 Python，联网后可读取 Yahoo 行情。
+2. Windows x64 打开 `WaveDesk.exe`。Apple Silicon Mac 打开 `WaveDesk.app`。Linux x64 在解压目录运行 `./WaveDesk`。三个便携包均内置 Python，默认自动选择行情线路。
 3. 在顶部切换标的。`1`–`6` 依次对应季、月、周、日、4H、1H，小时数据可用时才会打开相应周期。`F` 聚焦当前浪，`R` 刷新，右上角相机导出高清图。
 
 看盘时先看右侧的多级串联，确定大方向和防守线。再看主图的大浪套小浪和斐波那契黄金分割区，最后对照右下角三套方案。浪标太密或太少，就点「参数设置」，切换精细、标准或宏观。
@@ -33,15 +33,19 @@ macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名
 
 ## 不用富途 OpenD，怎么看 SPY 和 QQQ 的夜盘
 
-默认 Yahoo 模式无需券商账号。程序优先用 ETF 自己的报价，在美东 `20:00–04:00` 等缺少报价的时段，用 `ES=F` 对应 SPY、`NQ=F` 对应 QQQ。它用同一时刻已经收盘的 ETF 与期货价格算出比值，再换算后续期货价格，尽量接上 ETF 的价格尺度。
+自动模式选用 Yahoo 时无需券商账号。程序优先用 ETF 自己的报价，在美东 `20:00–04:00` 等缺少报价的时段，用 `ES=F` 对应 SPY、`NQ=F` 对应 QQQ。它用同一时刻已经收盘的 ETF 与期货价格算出比值，再换算后续期货价格，尽量接上 ETF 的价格尺度。
 
 默认已开启这项补齐，4H 和 1H 会显示数据源能覆盖的全天时段。映射柱是期货代理价，休市、维护或上游缺报价时留空。只想看 Yahoo 提供的 ETF 行情，可在 `config.yaml` 把 `yahoo.enable_futures_overnight` 改为 `false`，然后重启。
 
-### 浏览器能上网，WaveDesk 却拉不到行情
+### 国内直连与自动切换
+
+默认 `provider: auto`。页面先打开，首次读行情时最多等 1.5 秒探测 Yahoo。Yahoo 不通时尝试东方财富，必要时改用腾讯财经。国内直连仅提供美股前复权日线，用于季、月、周、日四级分析。行情起点和价格口径取决于供应商，可能与 Yahoo 有差异。
+
+可设置 `provider: cn_direct` 固定走国内直连。SPY 或 QQQ 的 4H/1H 和夜盘仍需可连通的 Yahoo（可用代理），或能提供对应小时行情的自定义券商数据源。
 
 在 `config.yaml` 顶层填入 `proxy: "http://127.0.0.1:7890"`，端口改为代理软件实际使用的端口，然后重启。Windows 留空时优先读取已启用的系统代理。只使用浏览器扩展或自动代理脚本时，可手动填写本地代理地址，或检查代理的 TUN 模式是否覆盖 WaveDesk。macOS 和 Linux 也可使用 `HTTPS_PROXY`。
 
-首选连接失败时，WaveDesk 会依次尝试 Yahoo 的两个 Chart 接口。若刷新失败但有本地缓存，图表会继续显示已保存的行情。上游限流时可稍后再试。
+走 Yahoo 时，首选连接失败会尝试 Yahoo 的两个 Chart 接口。若刷新失败但有本地缓存，图表会继续显示已保存的行情。上游限流时可稍后再试。
 
 ## 接入自己的数据源
 
@@ -49,7 +53,9 @@ macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名
 
 | 数据源 | 配置方式 |
 | --- | --- |
-| `yahoo` | 默认使用 Yahoo Finance 的前复权日线。可在 `yahoo.hourly_symbols` 指定使用小时线的美股标的，期货代理由 `enable_futures_overnight` 控制。 |
+| `auto` | 默认。优先选择可用的 Yahoo，无法连接时改用国内直连。 |
+| `cn_direct` | 东方财富优先、腾讯财经备用。仅提供美国交易日的日线，小时级别停用。 |
+| `yahoo` | 固定使用 Yahoo Finance。可在 `yahoo.hourly_symbols` 指定使用小时线的美股标的，期货代理由 `enable_futures_overnight` 控制。 |
 | `csv` | 把 `代码_1d.csv` 和可选的 `代码_1h.csv` 放进 `data/csv/`，例如 `00700.HK_1d.csv` 或 `BTC-USD_1h.csv`。在 `csv.calendar` 选择标的所属交易日历，例如 `XNYS`、`XHKG`、`XSHG`、`CMES` 或 `24/7`。一次运行使用一个 CSV 日历配置。 |
 | `custom` | 参考 `backend/providers/custom_template.py`，继承 `BaseDataProvider`，再把 `custom.class` 或 `WAVEDESK_CUSTOM_PROVIDER` 设置为自己的 `module:Class`。模板列出富途 OpenD、IBKR 与 Polygon 接入时的注意点。SDK 和凭据由用户提供。 |
 

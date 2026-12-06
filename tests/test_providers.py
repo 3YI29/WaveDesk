@@ -14,7 +14,7 @@ from backend.providers.base import BaseDataProvider
 from backend.providers.config import create_store
 from backend.providers.custom_template import CustomProvider
 from backend.providers.yahoo import YahooProvider, merge_overnight
-from backend.providers import yahoo_chart
+from backend.providers import auto, cn_direct, yahoo_chart
 
 
 def candles(index, closes):
@@ -107,14 +107,84 @@ def test_yahoo_manual_proxy_overrides_windows_proxy_and_keeps_cache(tmp_path, mo
     monkeypatch.setattr(yahoo_chart.request, "getproxies_registry", lambda: system, raising=False)
     monkeypatch.delenv("WAVEDESK_PROVIDER", raising=False)
     config = tmp_path / "config.yaml"
-    config.write_text('proxy: ""', encoding="utf-8")
+    config.write_text('provider: yahoo\nproxy: ""', encoding="utf-8")
     automatic = create_store(config, tmp_path)
     assert automatic.provider.proxies == {"https": system["https"]}
 
-    config.write_text('proxy: "http://127.0.0.1:7890"', encoding="utf-8")
+    config.write_text('provider: yahoo\nproxy: "http://127.0.0.1:7890"', encoding="utf-8")
     explicit = create_store(config, tmp_path)
     assert explicit.path == automatic.path
     assert explicit.provider.proxies == dict.fromkeys(("http", "https"), "http://127.0.0.1:7890")
+
+
+def test_auto_route_times_out_and_returns_four_daily_levels(tmp_path, monkeypatch):
+    calls = []
+    now = datetime(2025, 7, 3, 16, tzinfo=timezone.utc)
+
+    def timeout(*_args, **kwargs):
+        calls.append(kwargs)
+        raise requests.Timeout("simulated Yahoo timeout")
+
+    def eastmoney(session, symbol):
+        assert not session.trust_env
+        assert symbol == "SPY"
+        return [[date, "90", "91", "92", "89", "100"] for date in (
+            "2025-06-30", "2025-07-01", "2025-07-02", "2025-07-03", "2025-07-04")]
+
+    class Observed(datetime):
+        @classmethod
+        def now(cls, _tz):
+            return now
+
+    monkeypatch.setattr("backend.data.datetime", Observed)
+    monkeypatch.setattr(auto.requests, "get", timeout)
+    monkeypatch.setattr(cn_direct, "eastmoney_rows", eastmoney)
+    monkeypatch.delenv("WAVEDESK_PROVIDER", raising=False)
+    config = tmp_path / "config.yaml"
+    config.write_text('provider: auto\nproxy: "http://127.0.0.1:7890"', encoding="utf-8")
+    store = create_store(config, tmp_path)
+    app = create_app(store, clock=lambda: now)
+    assert request(app, "/api/health").status_code == 200
+    assert request(app, "/").status_code == 200
+    assert calls == []
+
+    r = request(app, "/api/waves/SPY")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert calls and all(c["proxies"]["https"] == "http://127.0.0.1:7890" for c in calls)
+    assert max(c["timeout"] for c in calls) <= auto.PROBE_SECONDS
+    assert tuple(data["levels"]) == ("3M", "1M", "1W", "1D")
+    assert data["source"] == "cn_direct"
+    assert data["source_note"] == "国内直连 · 东方财富日线（已自动跳过 4H/1H）"
+    assert data["levels"]["1D"]["bars"][-1]["time"] == "2025-07-03"
+    assert data["levels"]["1D"]["bars"][-1]["is_forming"]
+    assert data["levels"]["1D"]["closed_bars"] == 3
+    assert store.yahoo._read("SPY", "1d") is None
+    assert store.domestic.get("SPY", cache_only=True).source_detail == "东方财富"
+
+
+def test_tencent_uses_qualified_symbol_and_verifies_unadjusted_rows(monkeypatch):
+    calls = []
+    row = ["2025-07-01", "90", "91", "92", "89", "100"]
+
+    def mocked_get(session, url, **options):
+        assert not session.trust_env
+        if url == cn_direct.EASTMONEY:
+            assert options["params"]["fqt"] == 1
+            assert options["params"]["secid"] == "107.DRAM"
+            raise requests.Timeout("Eastmoney unavailable")
+        if url.startswith("https://qt.gtimg.cn/"):
+            return SimpleNamespace(content=b'v_usDRAM="200~Name~DRAM.AM~0";', raise_for_status=lambda: None)
+        param = options["params"]["param"]
+        calls.append(param)
+        return SimpleNamespace(raise_for_status=lambda: None,
+                               json=lambda: {"code": 0, "data": {"usDRAM.AM": {"day": [row]}}})
+
+    monkeypatch.setattr(requests.Session, "get", mocked_get)
+    result = cn_direct.ChinaDirectProvider().fetch_daily("DRAM")
+    assert calls == ["usDRAM.AM,day,,,1000,qfq", "usDRAM.AM,day,,,1000,hfq"]
+    assert result.attrs["source_detail"] == "腾讯财经"
+    assert result.iloc[0].to_dict() == dict(open=90, high=92, low=89, close=91, volume=100)
 
 
 def test_yahoo_has_adjusted_daily_fallback_and_second_host_on_429(monkeypatch):

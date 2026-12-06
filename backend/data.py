@@ -41,6 +41,7 @@ class History:
     hourly_warning: str | None = None
     calendar: str = "XNYS"
     hourly_enabled: bool = False
+    source_detail: str | None = None
 
 
 @dataclass
@@ -122,11 +123,13 @@ class HistoryStore:
                             index=pd.to_datetime(serialized["index"], utc=kind == "1h"))
         return bars, datetime.fromisoformat(observation), json.loads(meta)
 
-    def _get(self, symbol, kind, refresh=False):
+    def _get(self, symbol, kind, refresh=False, cache_only=False):
         with self.lock:
             cached = self._read(symbol, kind)
             if cached is not None and not refresh:
                 return (*cached, True, None)
+            if cache_only:
+                raise HistoryUnavailable(f"{symbol} 暂无 {self.name} 缓存。")
             fetch = self.provider.fetch_daily if kind == "1d" else self.provider.fetch_hourly
             try:
                 observed = datetime.now(timezone.utc)
@@ -144,6 +147,8 @@ class HistoryStore:
             metadata = {"asset_type": str(raw.attrs.get("asset_type", "UNKNOWN")).upper(),
                         "warning": raw.attrs.get("warning"),
                         "sources": {timestamp.isoformat(): source for timestamp, source in sources.items()}}
+            if "source_detail" in raw.attrs:
+                metadata["source_detail"] = raw.attrs["source_detail"]
             with closing(self.connect()) as db, db:
                 db.execute("INSERT OR REPLACE INTO quotes VALUES(?,?,?,?,?)",
                            (symbol, kind, observed.isoformat(),
@@ -151,14 +156,15 @@ class HistoryStore:
                             json.dumps(metadata, ensure_ascii=False)))
             return bars, observed, metadata, False, None
 
-    def get(self, symbol, refresh=False):
+    def get(self, symbol, refresh=False, *, cache_only=False):
         symbol = symbol_of(symbol)
-        bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh)
+        bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh, cache_only)
         history = History(symbol, bars, observed, meta["asset_type"], self.name, cached, warning,
-                          calendar=self.provider.calendar, hourly_enabled=self.provider.has_hourly(symbol))
+                          calendar=self.provider.calendar, hourly_enabled=self.provider.has_hourly(symbol),
+                          source_detail=meta.get("source_detail"))
         if history.hourly_enabled:
             try:
-                record = self._get(symbol, "1h", refresh)
+                record = self._get(symbol, "1h", refresh, cache_only)
             except HistoryUnavailable as exc:
                 history.hourly_warning = str(exc)
                 return history
