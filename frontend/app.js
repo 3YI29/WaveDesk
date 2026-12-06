@@ -643,6 +643,7 @@ function draw() {
 }
 
 function waveHeading(degree, name) {
+  if (degree.skipped) return name + " · 样本不足，暂不参考";
   const active = degree.active;
   const status = {complete: "这波已经走完", insufficient: "行情还不够", blocked: "先等大一级定方向",
     invalidated: "防守线已破", conflict: "这段要重新数"};
@@ -677,7 +678,9 @@ function renderRuler(level) {
 function renderPeriod() {
   const info = state.data;
   if (!info) return;
-  byId("highest").textContent = "从" + frames[info.highest_level] + "开始看";
+  const startingHint = {"1W": "（上市较短）", "1D": "（短波段参考）"};
+  byId("highest").textContent = "从" + frames[info.highest_level] + "开始看"
+    + (startingHint[info.highest_level] || "");
   byId("scenario-frame").textContent = frames[state.frame] + " " + state.frame;
   byId("hierarchy-title").textContent = info.levels["1H"] ? "六级串联" : "四级串联";
   const nodes = [];

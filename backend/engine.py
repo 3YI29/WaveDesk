@@ -19,6 +19,11 @@ PRESETS = {
 }
 DEFAULT_FACTORS = PRESETS["standard"][0]
 KNOWN_ETF = {"SPY", "QQQ", "SOXX"}
+ROOT_REQUIREMENTS = {
+    "3M": (20, 6, "1M", "季线样本不足"),
+    "1M": (18, 4, "1W", "上市时间较短，月线暂不参考"),
+    "1W": (18, 4, "1D", "上市时间较短，周线暂不参考"),
+}
 
 
 def display_time(times: list[str], date: str) -> str:
@@ -129,6 +134,24 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
         if hourly and market.extended:
             for payload, bar in zip(row["bars"], bars):
                 payload["source"] = bar.source
+        detection = None
+        if parent is None and level in ROOT_REQUIREMENTS:
+            minimum_bars, minimum_pivots, next_level, reason = ROOT_REQUIREMENTS[level]
+            detection = detect(bars, factors[level], gap, atr_by_period=atr)
+            pivots = len(detection.pivots)
+            if closed < minimum_bars or pivots < minimum_pivots:
+                top = next_level
+                next_name = level_name(next_level)
+                message = f"{reason}（{closed} 根已收盘、{pivots} 个确认拐点），以{next_name}为最高级。"
+                row.update(skipped=True, message=message, pivot_count=pivots,
+                           atr14=next(reversed(atr.values()), None),
+                           scenarios=waiting(message, f"先从{next_name}开始看。"))
+                continue
+        if level == "1D" and closed < 20:
+            message = "上市不足 20 个交易日，暂不数浪。"
+            row.update(message=message, scenarios=waiting(message, "等日线收满 20 根再看。"))
+            parent = row
+            continue
         if not bars:
             row["message"] = (history.hourly_warning or "小时行情还不够，请尝试刷新。") if hourly else "可用行情不足。"
             parent = row
@@ -161,7 +184,8 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                         count = option
                         break
         else:
-            detection = detect(bars, factors[level], gap, atr_by_period=atr)
+            if detection is None:
+                detection = detect(bars, factors[level], gap, atr_by_period=atr)
             options = root_candidates(detection.pivots, overlap,
                                       lambda candidate: not completed_legs_violation(market, candidate, overlap, level))
             count = next((c for c in options if not crossed(market, bounds_for(c, level, overlap),
@@ -170,12 +194,6 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
         pivots = detection.pivots
         row["pivot_count"] = len(pivots) - bool(upstream)
         row["atr14"] = next(reversed(atr.values()), None)
-        if level == "3M" and (closed < 20 or len(pivots) < 6):
-            top = "1M"
-            row["message"] = f"季线样本不足（{closed} 根已收盘、{len(pivots)} 个确认拐点），以月线为最高级。"
-            row["scenarios"] = waiting(row["message"], "先从月线开始看。")
-            parent = None
-            continue
         if parent and parent["active"] is None:
             parent_name = level_name(parent["level"])
             phrase = f"先等{parent_name}找出这段走势的起点。"

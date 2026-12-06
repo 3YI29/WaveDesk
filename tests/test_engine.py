@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from math import pi, sin
 
 import pandas as pd
 import pytest
@@ -88,8 +89,14 @@ def test_holiday_early_close_and_period_forming():
     assert stale.frames["1D"][-1].is_forming
 
 
+def listing_history(start, finish, swing_period):
+    n = len(market_data(start, finish))
+    prices = [100 + 16 * sin(2 * pi * i / swing_period) + i * .03 for i in range(n)]
+    return market_data(start, finish, prices)
+
+
 def test_short_history_downgrades_to_month():
-    data = market_data("2024-03-01", "2026-12-03")
+    data = listing_history("2024-03-01", "2026-12-03", 120)
     now = datetime(2026, 12, 4, 5, tzinfo=timezone.utc)
     result = analyze(History("NEW", data, now, "EQUITY"), now)
     assert result["highest_level"] == "1M"
@@ -98,6 +105,50 @@ def test_short_history_downgrades_to_month():
     assert tuple(result["levels"]) == DAILY_LEVELS
     assert all(len(level["scenarios"]) == 3 for level in result["levels"].values())
 
+
+
+def test_eight_month_listing_starts_at_week_and_anchors_daily():
+    data = listing_history("2026-04-01", "2026-11-30", 22)
+    now = datetime(2026, 12, 4, 5, tzinfo=timezone.utc)
+    result = analyze(History("NEW", data, now, "ETF"), now)
+    levels = result["levels"]
+    assert result["highest_level"] == "1W"
+    for key in ("3M", "1M"):
+        assert levels[key]["skipped"] and not levels[key]["active"]
+        assert levels[key]["fibonacci"] is None
+    week, day = levels["1W"], levels["1D"]
+    assert week["parent"] is None and week["pivot_count"] >= 4
+    assert day["parent"]["level"] == "1W"
+    assert day["parent"]["anchor_start_time"] == week["active"]["anchor_start_time"]
+    assert day["parent"]["anchor_start_price"] == week["active"]["anchor_start_price"]
+    assert day["parent"]["parent_invalidation"] == week["active"]["invalidation"]
+    for level in (week, day):
+        assert level["confirmed_path"] and level["fibonacci"]
+        assert sum(s["visible"] for s in level["scenarios"]) == 3
+
+
+def test_two_and_half_month_listing_starts_at_daily():
+    data = listing_history("2026-09-21", "2026-12-03", 9)
+    now = datetime(2026, 12, 4, 5, tzinfo=timezone.utc)
+    result = analyze(History("NEW", data, now, "EQUITY"), now)
+    assert result["highest_level"] == "1D"
+    assert all(result["levels"][key]["skipped"] for key in ("3M", "1M", "1W"))
+    day = result["levels"]["1D"]
+    assert day["parent"] is None and day["active"] and day["wave_marks"]
+    assert day["fibonacci"] and sum(s["visible"] for s in day["scenarios"]) == 3
+
+
+def test_ten_session_listing_stays_candles_only():
+    data = listing_history("2026-11-19", "2026-12-03", 8)
+    now = datetime(2026, 12, 4, 5, tzinfo=timezone.utc)
+    result = analyze(History("NEW", data, now, "EQUITY"), now)
+    assert result["highest_level"] == "1D" and result["chain"] == ""
+    day = result["levels"]["1D"]
+    assert day["closed_bars"] == len(day["bars"]) == 10
+    assert "上市不足 20 个交易日，暂不数浪" in day["message"]
+    assert day["parent"] is day["active"] is day["fibonacci"] is None
+    assert not (day["confirmed_path"] or day["pending_path"] or day["wave_marks"])
+    assert not any(s["visible"] for s in day["scenarios"])
 
 
 def test_later_eod_history_cannot_supply_a_historical_intraday_bar():
