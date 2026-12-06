@@ -5,5 +5,5 @@ numpy>=1.26,<3
 yfinance>=0.2.65,<2
 exchange-calendars>=4.10,<5
 tzdata>=2025.2
-pywebview>=6,<7; sys_platform == "win32"
+pywebview>=6,<7; sys_platform == "win32" or sys_platform == "darwin"
 PyYAML>=6,<7

@@ -1,0 +1,89 @@
+name: Release packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, for example v1.0.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python_arch: x64
+            target: Windows-x64
+            extension: zip
+          - os: macos-latest
+            python_arch: arm64
+            target: macOS-arm64
+            extension: zip
+          - os: ubuntu-latest
+            python_arch: x64
+            target: Linux-x64
+            extension: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
+          cache: pip
+      - name: Install build and test dependencies
+        run: python -m pip install -r requirements-dev.txt pyinstaller==6.22.3
+      - name: Test
+        run: python -m pytest -q
+      - name: Build and smoke-test portable package
+        shell: bash
+        run: python scripts/build_release.py "$TAG" "$RUNNER_TEMP/wavedesk-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaveDesk-${{ matrix.target }}
+          path: ${{ runner.temp }}/wavedesk-release/WaveDesk-*-${{ matrix.target }}.${{ matrix.extension }}
+          if-no-files-found: error
+
+  publish:
+    name: Attach builds to GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: WaveDesk-*
+          merge-multiple: true
+          path: release-files
+      - name: Publish portable packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          if ! gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$repo" --verify-tag --generate-notes
+          fi
+          assets="$(gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name')"
+          for file in release-files/*; do
+            if ! grep -Fxq -- "${file##*/}" <<< "$assets"; then
+              gh release upload "$TAG" "$file" --repo "$repo"
+            fi
+          done

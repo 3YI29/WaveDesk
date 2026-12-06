@@ -1,17 +1,14 @@
 """Run the localhost server, then open the browser when health is ready."""
 import json
 import logging
-import os
-from pathlib import Path
 from socket import create_connection
-from subprocess import Popen
 from threading import Thread
 from time import monotonic, sleep
 from urllib.error import URLError
 from urllib.request import urlopen
-import webbrowser
 
 import uvicorn
+from .browser import open_browser
 from .paths import DATA, configure_runtime
 
 HOST, PORT = "127.0.0.1", 8765
@@ -26,28 +23,11 @@ def healthy() -> bool:
         return False
 
 
-def open_browser():
-    if os.environ.get("WAVEDESK_NO_BROWSER") == "1":
-        return
-    if os.name != "nt":
-        webbrowser.open(URL)
-        return
-    for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
-        if not os.environ.get(env):
-            continue
-        for executable in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
-            browser = Path(os.environ[env]) / executable
-            if browser.is_file():
-                Popen([str(browser), f"--user-data-dir={DATA / 'browser_cache'}", "--no-first-run", URL])
-                return
-    print(f"Open {URL} in your browser.")
-
-
 def open_when_ready():
     deadline = monotonic() + 20
     while monotonic() < deadline:
         if healthy():
-            open_browser()
+            open_browser(URL)
             return
         sleep(.25)
 
@@ -62,7 +42,7 @@ def main():
         occupied = False
     if occupied:
         if healthy():
-            open_browser()
+            open_browser(URL)
             return 0
         print(f"Port {PORT} is already in use. Close the other local service before starting WaveDesk.")
         return 1

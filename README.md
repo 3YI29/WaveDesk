@@ -9,11 +9,25 @@ WaveDesk 是一个运行在本机的纯波浪看盘工具。用季线、月线�
 
 ## 3 分钟快速上手
 
-1. 下载源码，准备 Windows、Python 3.10 或以上版本，以及 Microsoft Edge WebView2 Runtime。
-2. 已有 `WaveDesk.lnk` 就双击启动。刚下载源码时先运行 `创建快捷方式.bat` 生成它，也可直接双击 `WaveDesk.vbs`，或运行 `start_wave_desk.bat` 打开本地网页版。首次运行会自动安装依赖，默认使用 Yahoo 行情。
+1. 打开 [GitHub Releases](https://github.com/3YI29/WaveDesk/releases/latest)，下载与系统匹配的便携包，完整解压到可写目录。
+2. Windows x64 打开 `WaveDesk.exe`。Apple Silicon Mac 打开 `WaveDesk.app`。Linux x64 在解压目录运行 `./WaveDesk`。三个便携包均内置 Python，联网后可读取 Yahoo 行情。
 3. 在顶部切换标的。`1`–`6` 依次对应季、月、周、日、4H、1H，小时数据可用时才会打开相应周期。`F` 聚焦当前浪，`R` 刷新，右上角相机导出高清图。
 
 看盘时先看右侧的多级串联，确定大方向和防守线。再看主图的大浪套小浪和斐波那契黄金分割区，最后对照右下角三套方案。浪标太密或太少，就点「参数设置」，切换精细、标准或宏观。
+
+## 便携包与源码启动
+
+| 系统 | 便携包 | 从源码启动 |
+| --- | --- | --- |
+| Windows x64 | `Windows-x64.zip`。可解压到中文路径。 | 双击 `WaveDesk.vbs` 或运行 `start_wave_desk.bat`。也可运行 `创建快捷方式.bat` 生成桌面快捷方式。 |
+| macOS Apple Silicon | `macOS-arm64.zip`。应用数据写入 `~/Library/Application Support/WaveDesk`。 | 先装 Python 3.10+，在项目目录运行 `sh start_wave_desk.sh`。Intel Mac 可用源码方式。 |
+| Linux x64 | `Linux-x64.tar.gz`。使用桌面会话和系统浏览器。旧发行版若遇到 glibc 版本不兼容，可使用源码方式。 | 先装 Python 3.10+ 和系统的 venv 组件，在项目目录运行 `sh start_wave_desk.sh`。 |
+
+便携版优先用 Edge 或 Chrome 的独立应用窗口，找不到时打开系统默认浏览器。独立应用窗口关闭后，本地服务随之退出。若打开的是已有浏览器标签页，服务会继续运行，可在终端按 Ctrl+C，或从任务管理器退出。Windows 和 Linux 便携版将日志与缓存放在解压目录的 `data/`。便携版也支持在应用数据目录内放置 `config.yaml` 覆盖默认设置。
+
+源码启动会创建 `.venv` 并安装依赖。可用时，Windows 源码版使用 WebView2，macOS 使用 Cocoa/WebKit。已有 GTK/WebKit 和 pywebview 的 Linux 环境可使用原生窗口，初始化失败时自动转浏览器。Windows 中文路径主动使用浏览器窗口，避开已知的 [.NET 加载器路径问题](https://github.com/pythonnet/clr-loader/issues/59)。
+
+macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名与公证。核对来源和校验值后，旧版系统可能支持在 Finder 右键「打开」。若系统提供「仍要打开」，可按 [Apple 官方指南](https://support.apple.com/zh-cn/102445) 对该应用单独确认。Windows 如果连 EXE 本身都被系统策略拦截，请按系统或组织的规则处理。
 
 开发者可用 `python -m pip install -r requirements-dev.txt` 安装测试依赖，再执行 `python -m pytest`。测试使用合成行情，无需联网。
 

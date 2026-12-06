@@ -12,7 +12,10 @@ from ..data import HistoryStore, symbol_of
 from ..paths import DATA, ROOT
 
 
-def create_store(config_path=ROOT / "config.yaml", data_root=DATA):
+def create_store(config_path=None, data_root=DATA):
+    if config_path is None:
+        override = data_root / "config.yaml"
+        config_path = override if override.is_file() else ROOT / "config.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     config = config or {}
     selection = os.environ.get("WAVEDESK_PROVIDER", config.get("provider", "yahoo")).strip().lower()

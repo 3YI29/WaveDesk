@@ -1,6 +1,7 @@
 # Only release files at the root are eligible for version control.
 /*
 !/.gitignore
+!/.gitattributes
 !/LICENSE
 !/README.md
 !/config.yaml
@@ -14,6 +15,9 @@
 !/backend/
 !/frontend/
 !/tests/
+!/scripts/
+!/.github/
+!/start_wave_desk.sh
 
 # Private or generated files at any depth.
 .venv/
