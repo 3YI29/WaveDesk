@@ -3,7 +3,7 @@ app_browser: default
 proxy: ""
 
 yahoo:
-  hourly_symbols: [SPY, QQQ]
+  hourly_symbols: all_us
   enable_futures_overnight: true
 
 csv:

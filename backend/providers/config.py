@@ -32,10 +32,15 @@ def create_store(config_path=None, data_root=DATA):
     if selection in {"yahoo", "auto"}:
         from .yahoo import YahooProvider
         yahoo_options = config.get("yahoo", {})
-        provider = YahooProvider(hourly_symbols=tuple(map(symbol_of, yahoo_options.get("hourly_symbols", ["SPY", "QQQ"]))),
+        requested = yahoo_options.get("hourly_symbols", "all_us")
+        # Recognize the default shipped before 1.0.7, including installations
+        # whose config.yaml was intentionally kept by the updater.
+        unrestricted = requested == "all_us" or requested == ["SPY", "QQQ"]
+        provider = YahooProvider(hourly_symbols=None if unrestricted else tuple(map(symbol_of, requested)),
                                  enable_futures_overnight=yahoo_options.get("enable_futures_overnight", True) is True,
                                  proxy=(config.get("proxy") or "").strip())
-        yahoo = cached_store(data_root, "yahoo", provider, yahoo_options)
+        cache_options = {**yahoo_options, "hourly_symbols": ["SPY", "QQQ"]} if requested == "all_us" and "hourly_symbols" in yahoo_options else yahoo_options
+        yahoo = cached_store(data_root, "yahoo", provider, cache_options)
         if selection == "yahoo":
             return yahoo
         from .auto import AutoHistoryStore

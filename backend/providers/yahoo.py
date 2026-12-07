@@ -1,5 +1,6 @@
 """Yahoo download, regular-hour alignment and optional causal futures mapping."""
 from datetime import datetime, timezone
+import re
 from threading import Lock
 
 import numpy as np
@@ -8,7 +9,7 @@ import yfinance as yf
 
 from .base import BaseDataProvider
 from .yahoo_chart import NETWORK_HINT, chart_history, yahoo_proxies
-from ..bars import NY, futures_hour
+from ..bars import NY, futures_hour, is_night_hour
 from ..data import FIELDS, HistoryUnavailable, normalize, outside_regular
 from ..paths import YF_CACHE
 
@@ -47,8 +48,8 @@ def merge_overnight(etf, futures, observed):
         ratio = pd.Series(dtype=float)
     if not ratio.empty:
         gaps = futures.loc[~futures.index.isin(etf.index)]
-        trading = np.fromiter((futures_hour(t.tz_convert(NY)) for t in gaps.index), dtype=bool)
-        gaps = gaps.loc[(gaps.index.minute == 0) & trading]
+        trading = np.fromiter((futures_hour(t) and is_night_hour(t) for t in gaps.index.tz_convert(NY)), dtype=bool)
+        gaps = gaps.loc[(gaps.index.minute == 0) & trading & (gaps.index + pd.Timedelta(hours=1) <= observed)]
         factors = ratio.reindex(gaps.index, method="ffill").dropna()
         proxy = gaps.loc[factors.index, list(FIELDS)].copy()
         proxy[list(FIELDS[:4])] = proxy[list(FIELDS[:4])].mul(factors, axis=0)
@@ -63,10 +64,15 @@ def merge_overnight(etf, futures, observed):
 class YahooProvider(BaseDataProvider):
     supports_24h = True
 
-    def __init__(self, *, hourly_symbols=("SPY", "QQQ"), enable_futures_overnight=False, proxy=""):
-        self.hourly_symbols = frozenset(hourly_symbols)
+    def __init__(self, *, hourly_symbols=None, enable_futures_overnight=False, proxy=""):
+        self.hourly_symbols = frozenset(hourly_symbols) if hourly_symbols is not None else None
         self.enable_futures_overnight = enable_futures_overnight
         self.proxies = yahoo_proxies(proxy)
+
+    def has_hourly(self, symbol):
+        if self.hourly_symbols is not None:
+            return symbol in self.hourly_symbols
+        return bool(re.fullmatch(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]{1,2}|\.[AB])?", symbol))
 
     def _history(self, symbol, *, interval, prepost, auto_adjust, **window):
         try:
@@ -99,9 +105,14 @@ class YahooProvider(BaseDataProvider):
             raw = self._history(symbol, period="730d", interval="1h", auto_adjust=True, prepost=True)
             if (raw.index.tz_convert(NY).minute != 0).any():
                 cutoff = observed - pd.Timedelta(days=59)
-                halves = self._history(symbol, start=cutoff.to_pydatetime(), end=observed.to_pydatetime(),
-                                       interval="30m", auto_adjust=True, prepost=True)
-                data = align_extended_hours(raw, halves, observed, start=cutoff)
+                try:
+                    halves = self._history(symbol, start=cutoff.to_pydatetime(), end=observed.to_pydatetime(),
+                                           interval="30m", auto_adjust=True, prepost=True)
+                    data = align_extended_hours(raw, halves, observed, start=cutoff)
+                except HistoryUnavailable:
+                    aligned = normalize(raw, hourly=True, clean_extended=True).loc[:observed]
+                    data = aligned.loc[(aligned.index.minute == 0) & (aligned.index.second == 0)].copy()
+                    data.attrs["warning"] = "半小时行情暂不可用，先显示已有整点小时线。"
             else:
                 data = normalize(raw, hourly=True, clean_extended=True).loc[:observed]
             futures = None

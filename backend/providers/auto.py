@@ -52,7 +52,7 @@ class AutoHistoryStore:
         self.probe_until = 0.0
         self.yahoo_ready = False
 
-    def get(self, symbol, refresh=False):
+    def get(self, symbol, refresh=False, *, include_hourly=True):
         with self.probe_lock:
             if monotonic() >= self.probe_until:
                 self.yahoo_ready = yahoo_reachable(self.yahoo.provider.proxies)
@@ -60,14 +60,14 @@ class AutoHistoryStore:
             use_yahoo = self.yahoo_ready
         if use_yahoo:
             try:
-                return self.yahoo.get(symbol, refresh=refresh)
+                return self.yahoo.get(symbol, refresh=refresh, include_hourly=include_hourly)
             except HistoryUnavailable:
                 pass
         try:
             return self.domestic.get(symbol, refresh=refresh)
         except HistoryUnavailable as error:
             try:
-                cached = self.yahoo.get(symbol, cache_only=True)
+                cached = self.yahoo.get(symbol, cache_only=True, include_hourly=include_hourly)
             except HistoryUnavailable:
                 raise error from None
             cached.warning = "国内线路暂不可用，正在显示上次保存的 Yahoo 行情。"

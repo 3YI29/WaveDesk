@@ -72,19 +72,23 @@ def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):
             except FileExistsError:
                 continue
 
-    def calculate(symbol, config, refresh=False, if_stale=False):
+    def calculate(symbol, config, refresh=False, if_stale=False, hourly=True):
         try:
-            history = store.get(symbol_of(symbol), refresh=refresh and not if_stale)
+            history = store.get(symbol_of(symbol), refresh=refresh and not if_stale, include_hourly=hourly)
             now = clock()
             age = AUTO_REFRESH_AGE
             stale = now - history.observed_at > age
             if history.hourly is not None:
                 stale = stale or now - history.hourly.observed_at > age
+            elif hourly and history.hourly_enabled:
+                stale = True
             if refresh and if_stale and stale:
-                history = store.get(history.symbol, refresh=True)
+                history = store.get(history.symbol, refresh=True, include_hourly=hourly)
                 now = clock()
             data = analyze(history, now, **config)
             data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct"} and stale and not refresh
+            if not hourly and history.hourly_enabled:
+                data["hourly_deferred"] = True
             if history.source == "cn_direct":
                 line = history.source_detail or "国内数据源"
                 unavailable = "已自动跳过 4H/1H" if store.name == "auto" else "仅提供日线以上"
@@ -96,12 +100,12 @@ def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):
             raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/waves/{symbol}")
-    def waves(symbol: str, config=Depends(settings)):
-        return calculate(symbol, config)
+    def waves(symbol: str, hourly: bool = True, config=Depends(settings)):
+        return calculate(symbol, config, hourly=hourly)
 
     @app.post("/api/waves/{symbol}/refresh")
-    def refresh(symbol: str, if_stale: bool = False, config=Depends(settings)):
-        return calculate(symbol, config, refresh=True, if_stale=if_stale)
+    def refresh(symbol: str, if_stale: bool = False, hourly: bool = True, config=Depends(settings)):
+        return calculate(symbol, config, refresh=True, if_stale=if_stale, hourly=hourly)
 
     return app
 

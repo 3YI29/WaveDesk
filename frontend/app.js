@@ -769,7 +769,11 @@ function render() {
   const hourSource = byId("hourly-source");
   const coverage = info.hourly_coverage;
   hourSource.hidden = !hourly && !info.source_note;
-  hourSource.textContent = info.source_note || (coverage?.futures_proxy ? "延长时段 · 含期货价格映射" : "时段按数据源和交易日历显示");
+  const nightSources = coverage?.overnight_sources || [];
+  const nightLabels = [];
+  if (nightSources.some(source => source !== "futures_proxy")) nightLabels.push("含原生夜盘");
+  if (coverage?.futures_proxy) nightLabels.push("空档含期货补位");
+  hourSource.textContent = info.source_note || (nightLabels.length ? nightLabels.join(" · ") : "按数据源显示已有时段");
   for (const node of byId("quick").children) node.setAttribute("aria-pressed", String(node.dataset.symbol === state.symbol));
   for (const node of byId("frames").children) {
     const key = node.dataset.frame;
@@ -866,7 +870,10 @@ async function fetchWaves(symbol, refresh = false, keepRange = false, requestedS
   }
   notice((refresh ? "正在刷新 " : "正在读取 ") + symbol + " 行情…");
   try {
-    const query = new URLSearchParams(Object.entries(requestedSettings).filter(([k]) => k !== "palette")).toString();
+    const parameters = new URLSearchParams(Object.entries(requestedSettings).filter(([k]) => k !== "palette"));
+    const hourly = isHourly(state.frame);
+    parameters.set("hourly", String(hourly));
+    const query = parameters.toString();
     const data = await requestWaves(symbol, query, refresh);
     if (token !== requestId) return;
     if (keepRange && symbol === state.symbol) rangeToRestore = refreshRange(data);
@@ -900,6 +907,10 @@ function selectFrame(key, focus) {
   if (!state.data?.levels[key]) return;
   state.frame = key;
   setRange(focus ? "focus" : "cycle", false);
+  if (isHourly(key) && state.data.hourly_deferred) {
+    void fetchWaves(state.symbol);
+    return;
+  }
   render();
   save();
 }

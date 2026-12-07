@@ -124,6 +124,10 @@ class HistoryStore:
         return bars, datetime.fromisoformat(observation), json.loads(meta)
 
     def _get(self, symbol, kind, refresh=False, cache_only=False):
+        if not refresh:
+            cached = self._read(symbol, kind)
+            if cached is not None:
+                return (*cached, True, None)
         with self.lock:
             cached = self._read(symbol, kind)
             if cached is not None and not refresh:
@@ -147,6 +151,15 @@ class HistoryStore:
             metadata = {"asset_type": str(raw.attrs.get("asset_type", "UNKNOWN")).upper(),
                         "warning": raw.attrs.get("warning"),
                         "sources": {timestamp.isoformat(): source for timestamp, source in sources.items()}}
+            if kind == "1h" and cached is not None and self.name == "yahoo":
+                old_bars, old_observed, old_meta = cached
+                for stamp, source in sources.items():
+                    previous_source = old_meta["sources"].get(stamp.isoformat())
+                    if (source == "futures_proxy" and previous_source == "yahoo_etf"
+                            and stamp in bars.index and stamp in old_bars.index
+                            and stamp + pd.Timedelta(hours=1) <= old_observed):
+                        bars.loc[stamp] = old_bars.loc[stamp]
+                        metadata["sources"][stamp.isoformat()] = previous_source
             if "source_detail" in raw.attrs:
                 metadata["source_detail"] = raw.attrs["source_detail"]
             with closing(self.connect()) as db, db:
@@ -156,13 +169,13 @@ class HistoryStore:
                             json.dumps(metadata, ensure_ascii=False)))
             return bars, observed, metadata, False, None
 
-    def get(self, symbol, refresh=False, *, cache_only=False):
+    def get(self, symbol, refresh=False, *, cache_only=False, include_hourly=True):
         symbol = symbol_of(symbol)
         bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh, cache_only)
         history = History(symbol, bars, observed, meta["asset_type"], self.name, cached, warning,
                           calendar=self.provider.calendar, hourly_enabled=self.provider.has_hourly(symbol),
                           source_detail=meta.get("source_detail"))
-        if history.hourly_enabled:
+        if history.hourly_enabled and include_hourly:
             try:
                 record = self._get(symbol, "1h", refresh, cache_only)
             except HistoryUnavailable as exc:

@@ -37,17 +37,17 @@ macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名
 
 开发者可用 `python -m pip install -r requirements-dev.txt` 安装测试依赖，再执行 `python -m pytest`。测试使用合成行情，无需联网。
 
-## 不用富途 OpenD，怎么看 SPY 和 QQQ 的夜盘
+## 不用富途 OpenD，怎么看小时线与夜盘
 
-自动模式选用 Yahoo 时无需券商账号。程序优先用 ETF 自己的报价，在美东 `20:00–04:00` 等缺少报价的时段，用 `ES=F` 对应 SPY、`NQ=F` 对应 QQQ。它用同一时刻已经收盘的 ETF 与期货价格算出比值，再换算后续期货价格，尽量接上 ETF 的价格尺度。
+自动模式选用 Yahoo 时无需券商账号。默认所有美股都可以点开 4H/1H 按需取行情，软件用本地 SQLite 缓存。Yahoo 提供的盘前、盘后和原生夜盘照常显示。美东 23 小时交易按 `21:00–04:00` 识别隔夜时段，`20:00–21:00` 维护留空，跨午夜的 4H 柱仍在 `00:00` 收完。
 
-默认已开启这项补齐，4H 和 1H 会显示数据源能覆盖的全天时段。映射柱是期货代理价，休市、维护或上游缺报价时留空。只想看 Yahoo 提供的 ETF 行情，可在 `config.yaml` 把 `yahoo.enable_futures_overnight` 改为 `false`，然后重启。
+SPY 和 QQQ 的已结束夜盘小时缺少原生报价时，可分别用 `ES=F` 和 `NQ=F` 补位。换算使用已收盘、同一时刻的 ETF 与期货收盘价之比，已有 ETF 报价优先。其他标的在上游缺报价时留空。只想看原生 ETF 行情，可将 `yahoo.enable_futures_overnight` 设为 `false` 后重启。
 
 ### 国内直连与自动切换
 
 默认 `provider: auto`。页面先打开，首次读行情时最多等 1.5 秒探测 Yahoo。Yahoo 不通时尝试东方财富，必要时改用腾讯财经。国内直连仅提供美股前复权日线，用于季、月、周、日四级分析。行情起点和价格口径取决于供应商，可能与 Yahoo 有差异。
 
-可设置 `provider: cn_direct` 固定走国内直连。SPY 或 QQQ 的 4H/1H 和夜盘仍需可连通的 Yahoo（可用代理），或能提供对应小时行情的自定义券商数据源。
+可设置 `provider: cn_direct` 固定走国内直连。4H/1H 和夜盘仍需可连通的 Yahoo（可用代理），或能提供对应小时行情的自定义券商数据源。
 
 在 `config.yaml` 顶层填入 `proxy: "http://127.0.0.1:7890"`，端口改为代理软件实际使用的端口，然后重启。Windows 留空时优先读取已启用的系统代理。只使用浏览器扩展或自动代理脚本时，可手动填写本地代理地址，或检查代理的 TUN 模式是否覆盖 WaveDesk。macOS 和 Linux 也可使用 `HTTPS_PROXY`。
 
@@ -61,7 +61,7 @@ macOS 便携包采用构建器的临时签名，尚无 Apple Developer ID 签名
 | --- | --- |
 | `auto` | 默认。优先选择可用的 Yahoo，无法连接时改用国内直连。 |
 | `cn_direct` | 东方财富优先、腾讯财经备用。仅提供美国交易日的日线，小时级别停用。 |
-| `yahoo` | 固定使用 Yahoo Finance。可在 `yahoo.hourly_symbols` 指定使用小时线的美股标的，期货代理由 `enable_futures_overnight` 控制。 |
+| `yahoo` | 固定使用 Yahoo Finance。`yahoo.hourly_symbols: all_us` 默认开放美股小时线，也可填自定义代码列表。期货补位由 `enable_futures_overnight` 控制。 |
 | `csv` | 把 `代码_1d.csv` 和可选的 `代码_1h.csv` 放进 `data/csv/`，例如 `00700.HK_1d.csv` 或 `BTC-USD_1h.csv`。在 `csv.calendar` 选择标的所属交易日历，例如 `XNYS`、`XHKG`、`XSHG`、`CMES` 或 `24/7`。一次运行使用一个 CSV 日历配置。 |
 | `custom` | 参考 `backend/providers/custom_template.py`，继承 `BaseDataProvider`，再把 `custom.class` 或 `WAVEDESK_CUSTOM_PROVIDER` 设置为自己的 `module:Class`。模板列出富途 OpenD、IBKR 与 Polygon 接入时的注意点。SDK 和凭据由用户提供。 |
 

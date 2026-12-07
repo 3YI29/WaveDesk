@@ -85,7 +85,7 @@ def test_yahoo_normalizes_bars_and_leaves_proxy_disabled(monkeypatch):
     provider = YahooProvider()
     assert str(provider.fetch_daily("SPY").index[0]) == "2025-01-02 00:00:00"
     assert str(provider.fetch_hourly("SPY").index.tz) == "UTC"
-    assert provider.fetch_hourly("DIA") is None
+    assert provider.fetch_hourly("BTC-USD") is None
     assert calls[0][1]["auto_adjust"]
     assert calls[0][1]["period"] == "max"
     assert calls[1][1]["prepost"]
@@ -100,6 +100,55 @@ def test_proxy_uses_only_closed_matching_hours_and_never_fabricates_volume():
     assert output.loc[times[2], "open"] == 110
     assert output.loc[times[2], "volume"] == 0
     assert sources.loc[times[2]] == "futures_proxy"
+
+
+def test_yahoo_native_night_survives_futures_fill_and_cache_refresh(tmp_path):
+    times = pd.to_datetime(["2026-12-04T23:00Z", "2026-12-07T01:00Z", "2026-12-07T02:00Z",
+                            "2026-12-07T03:00Z", "2026-12-07T04:00Z"])
+    etf = candles(times[[0, 2]], [100, 115])
+    futures = candles(times, [200, 220, 230, 240, 250])
+    observed = pd.Timestamp("2026-12-07T04:30Z")
+    merged, sources = merge_overnight(etf, futures, observed)
+    assert times[1] not in merged.index and times[4] not in merged.index
+    assert merged.loc[times[2:4], "close"].tolist() == [115, 120]
+    assert sources.loc[times[2:4]].tolist() == ["yahoo_etf", "futures_proxy"]
+
+    provider = YahooProvider()
+    store = HistoryStore(tmp_path / "cache.sqlite", provider, name="yahoo")
+    revised, revised_sources = merge_overnight(etf.iloc[:1], futures, observed)
+    for data, labels in ((merged, sources), (revised, revised_sources)):
+        data.attrs["sources"] = labels.to_dict()
+    payloads = iter((merged, revised))
+    provider.fetch_hourly = lambda symbol: next(payloads)
+    store._get("SPY", "1h")
+    bars, _, metadata, _, _ = store._get("SPY", "1h", refresh=True)
+    assert bars.loc[times[2], "close"] == 115
+    assert metadata["sources"][times[2].isoformat()] == "yahoo_etf"
+
+
+@pytest.mark.parametrize("symbol", ["NVDA", "MU"])
+def test_yahoo_equity_hours_are_loaded_only_on_request(tmp_path, monkeypatch, symbol):
+    provider = YahooProvider(enable_futures_overnight=True)
+    calls = []
+
+    def history(code, *, interval, **options):
+        calls.append((code, interval, options["prepost"]))
+        if interval == "1d":
+            days = pd.bdate_range("2026-11-30", "2026-12-04")
+            return candles(days, [100, 103, 101, 102, 100])
+        hours = pd.date_range("2026-12-07T02:00Z", periods=7, freq="h")
+        return candles(hours, [101, 105, 102, 100, 105, 103, 104])
+
+    monkeypatch.setattr(provider, "_history", history)
+    app = create_app(HistoryStore(tmp_path / "equities.sqlite", provider),
+                     clock=lambda: datetime(2026, 12, 7, 10, tzinfo=timezone.utc))
+    assert request(app, f"/api/waves/{symbol}?hourly=false").json()["hourly_deferred"]
+    assert calls == [(symbol, "1d", False)]
+    for _ in range(2):
+        result = request(app, f"/api/waves/{symbol}?hourly=true").json()
+        assert len(result["levels"]) == 6 and result["hourly_coverage"]["overnight_sources"] == ["yahoo_etf"]
+        assert len(result["levels"]["1H"]["bars"]) == 7
+    assert calls == [(symbol, "1d", False), (symbol, "1h", True)]
 
 
 def test_yahoo_manual_proxy_overrides_windows_proxy_and_keeps_cache(tmp_path, monkeypatch):

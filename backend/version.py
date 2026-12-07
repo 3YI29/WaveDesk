@@ -1,2 +1,2 @@
 """Application version shown by the desktop release checker."""
-VERSION = "v1.0.6"
+VERSION = "v1.0.7"

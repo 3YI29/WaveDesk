@@ -12,6 +12,7 @@ LEVELS = DAILY_LEVELS + HOURLY_LEVELS
 FREQUENCIES = {"3M": "QE", "1M": "ME", "1W": "W-FRI"}
 LEVEL_LABELS = {"3M": "季", "1M": "月", "1W": "周", "1D": "日", "4H": "4 小时", "1H": "1 小时"}
 NY = "America/New_York"
+HOURS_23_START = pd.Timestamp("2026-12-06")
 
 
 def futures_hour(local, *, include_maintenance=False) -> bool:
@@ -19,6 +20,12 @@ def futures_hour(local, *, include_maintenance=False) -> bool:
     if day == 5 or (day == 6 and hour < 18) or (day == 4 and hour >= 17):
         return False
     return include_maintenance or hour != 17
+
+
+def is_night_hour(local):
+    """NYSE Arca/Nasdaq skip the 20:00–21:00 ET maintenance hour after launch."""
+    day = local.tz_localize(None).normalize() if local.tzinfo else local.normalize()
+    return local.hour < 4 or local.hour >= (21 if day >= HOURS_23_START else 20)
 
 
 def level_name(level: str) -> str:
@@ -101,7 +108,8 @@ class MarketBars:
         for start, values in zip(hourly.bars.index, hourly.bars.itertuples(index=False, name=None)):
             end = start + pd.Timedelta(hours=1)
             local = start.tz_convert(self.tz)
-            if local.minute or start >= observed or (historical and end > observed):
+            if (local.minute or local.second or start >= observed or (historical and end > observed)
+                    or (self.calendar.name == "XNYS" and local.hour == 20 and not is_night_hour(local))):
                 continue
             label = utc_label(end)
             source = hourly.sources.get(start, "yahoo_etf") if hourly.sources is not None else "yahoo_etf"
@@ -120,9 +128,9 @@ class MarketBars:
                 if any(4 <= t.hour < 20 for t in used) else None,
                 "day_end": f"{max(t.hour + 1 for t in used if 4 <= t.hour < 20):02d}:00"
                 if any(4 <= t.hour < 20 for t in used) else None,
-                "overnight": any(not 4 <= t.hour < 20 for t in used),
+                "overnight": any(is_night_hour(t) for t in used),
                 "overnight_sources": sorted({b.source for b, t in zip(self._hourly, used)
-                                             if not 4 <= t.hour < 20}),
+                                             if is_night_hour(t)}),
                 "futures_proxy": any(b.source == "futures_proxy" for b in self._hourly),
             }
 
@@ -254,6 +262,18 @@ class MarketBars:
                            group.low.idxmin().date().isoformat(), bool(incomplete)))
         return out
 
+    def _extended_equity_hour(self, date, hour):
+        if hour == 20:
+            return False
+        if hour >= 21:
+            return (date + pd.Timedelta(days=1)) in self.sessions.index
+        if date not in self.sessions.index:
+            return False
+        if hour < 4:
+            return True
+        close = self.sessions.loc[date].tz_convert(NY)
+        return hour < min(20, close.hour + 4)
+
     def future_dates(self, level: str, last_bar: Bar, count: int = 12) -> list[str]:
         if level in HOURLY_LEVELS:
             last = pd.Timestamp(last_bar.period_end)
@@ -275,12 +295,17 @@ class MarketBars:
                     step = 1 if level == "1H" else 4
                     for date in pd.date_range(day, periods=14, freq="D"):
                         for hour in range(step, 25, step):
-                            start = date + pd.Timedelta(hours=hour - 1)
-                            # Weekdays can include ETF bars during the one-hour futures break.
-                            if not futures_hour(start, include_maintenance=True):
+                            if date < HOURS_23_START:
+                                allowed = futures_hour(date + pd.Timedelta(hours=hour - 1),
+                                                       include_maintenance=True)
+                            else:
+                                allowed = any(self._extended_equity_hour(date, slot)
+                                              for slot in range(hour - step, hour))
+                            if not allowed:
                                 continue
-                            end = (date + pd.Timedelta(hours=hour)).tz_localize(NY).tz_convert("UTC")
-                            if end > last:
+                            end = (date + pd.Timedelta(hours=hour)).tz_localize(
+                                NY, nonexistent="shift_forward", ambiguous=False).tz_convert("UTC")
+                            if end > last and (not future or future[-1] != utc_label(end)):
                                 future.append(utc_label(end))
                             if len(future) >= count:
                                 return future
