@@ -17,6 +17,12 @@ def cached_store(data_root, name, provider, options):
     return HistoryStore(data_root / f"quotes_{name}_{identity}.sqlite3", provider, name=name)
 
 
+def enable_china(store, data_root):
+    from .cn_a import ChinaAProvider
+    store.a_shares = cached_store(data_root, "cn_a", ChinaAProvider(), {})
+    return store
+
+
 def create_store(config_path=None, data_root=DATA):
     if config_path is None:
         override = data_root / "config.yaml"
@@ -40,7 +46,7 @@ def create_store(config_path=None, data_root=DATA):
                                  enable_futures_overnight=yahoo_options.get("enable_futures_overnight", True) is True,
                                  proxy=(config.get("proxy") or "").strip())
         cache_options = {**yahoo_options, "hourly_symbols": ["SPY", "QQQ"]} if requested == "all_us" and "hourly_symbols" in yahoo_options else yahoo_options
-        yahoo = cached_store(data_root, "yahoo", provider, cache_options)
+        yahoo = enable_china(cached_store(data_root, "yahoo", provider, cache_options), data_root)
         if selection == "yahoo":
             return yahoo
         from .auto import AutoHistoryStore
@@ -48,7 +54,7 @@ def create_store(config_path=None, data_root=DATA):
         return AutoHistoryStore(yahoo, cached_store(data_root, "cn_direct", ChinaDirectProvider(), {}))
     elif selection == "cn_direct":
         from .cn_direct import ChinaDirectProvider
-        provider = ChinaDirectProvider()
+        return enable_china(cached_store(data_root, selection, ChinaDirectProvider(), options), data_root)
     elif selection == "csv":
         from .csv import CSVProvider
         provider = CSVProvider(data_root / "csv", calendar=options.get("calendar", "XNYS"),

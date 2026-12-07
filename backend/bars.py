@@ -59,7 +59,14 @@ class Bar:
 
 @lru_cache(maxsize=8)
 def calendar(first_year: int, last_year: int, name="XNYS"):
-    return xc.get_calendar(name, start=f"{first_year}-01-01", end=f"{last_year}-12-31")
+    start, end = pd.Timestamp(f"{first_year}-01-01"), pd.Timestamp(f"{last_year}-12-31")
+    if name == "XSHG":
+        # Mainland holidays are published in advance for a finite range.
+        # Keep that verified schedule rather than requesting fictional dates.
+        stock_calendar = xc.get_calendar(name)
+        start = max(start, stock_calendar.bound_min())
+        end = min(end, stock_calendar.bound_max())
+    return xc.get_calendar(name, start=start, end=end)
 
 
 class MarketBars:

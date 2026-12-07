@@ -39,6 +39,7 @@ const iconPaths = {
 };
 const usd = new Intl.NumberFormat("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const format = (n) => Number.isFinite(n) ? usd.format(n) : "—";
+const quotePrice = (n) => (state.data?.currency === "CNY" ? "¥" : "$") + format(n);
 const root = document.documentElement;
 const form = byId("config");
 let view;
@@ -758,9 +759,9 @@ function render() {
   byId("security-name").textContent = names[info.symbol] || "";
   const hourly = isHourly(state.frame);
   const last = current()?.bars.at(-1);
-  byId("price").textContent = last ? "$" + format(last.close) : "—";
+  byId("price").textContent = last ? quotePrice(last.close) : "—";
   const cached = hourly ? info.hourly_cached : info.cached;
-  byId("as-of").textContent = last ? marketTime(last.time) + " · " + info.timezone + " · " +
+  byId("as-of").textContent = last ? marketTime(last.time) + " · " + (info.currency === "CNY" ? "北京时间" : info.timezone) + " · " +
     (cached ? "本地缓存" : "已读取") + " · " + info.source : "";
   const forming = byId("forming");
   forming.hidden = !last?.is_forming;
@@ -963,7 +964,7 @@ async function exportChart() {
       context.lineTo(x, height - 35);
       context.stroke();
     }
-    const title = [state.symbol, names[state.symbol], state.frame, "$" + format(state.data.latest_close)].filter(Boolean).join("  ");
+    const title = [state.symbol, names[state.symbol], state.frame, quotePrice(state.data.latest_close)].filter(Boolean).join("  ");
     context.font = '600 23px "IBM Plex Sans", "Microsoft YaHei", sans-serif';
     context.fillStyle = color("sheet");
     context.fillRect(17, 12, Math.max(context.measureText(title).width + 25, 380), 70);

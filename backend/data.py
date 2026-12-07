@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from .bars import NY, calendar
+from .china import cn_symbol
 
 FIELDS = ("open", "high", "low", "close", "volume")
 QUICK = ("SPY", "QQQ", "DIA", "IWM")
@@ -25,7 +26,7 @@ def symbol_of(value: str) -> str:
     value = value.strip().upper()
     if len(value) > 24 or not re.fullmatch(r"[A-Z0-9]+(?:[.=-][A-Z0-9]+)*", value):
         raise ValueError("请输入有效代码，例如 QQQ、00700.HK 或 BTC-USD。")
-    return value
+    return cn_symbol(value) or value
 
 
 @dataclass
@@ -98,9 +99,10 @@ def normalize(frame: pd.DataFrame, hourly: bool = False, interval: str = "1h",
 class HistoryStore:
     """Cache separate daily/hourly entries. The configuration selects a separate database."""
 
-    def __init__(self, path: Path, provider, *, name=None):
+    def __init__(self, path: Path, provider, *, name=None, a_shares=None):
         self.path, self.provider = path, provider
         self.name = name or type(provider).__name__
+        self.a_shares = a_shares
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = Lock()
         with closing(self.connect()) as db, db:
@@ -171,6 +173,8 @@ class HistoryStore:
 
     def get(self, symbol, refresh=False, *, cache_only=False, include_hourly=True):
         symbol = symbol_of(symbol)
+        if self.a_shares is not None and cn_symbol(symbol):
+            return self.a_shares.get(symbol, refresh=refresh, cache_only=cache_only, include_hourly=False)
         bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh, cache_only)
         history = History(symbol, bars, observed, meta["asset_type"], self.name, cached, warning,
                           calendar=self.provider.calendar, hourly_enabled=self.provider.has_hourly(symbol),

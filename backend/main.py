@@ -86,7 +86,12 @@ def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):
                 history = store.get(history.symbol, refresh=True, include_hourly=hourly)
                 now = clock()
             data = analyze(history, now, **config)
-            data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct"} and stale and not refresh
+            data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct", "cn_a"} and stale and not refresh
+            if history.calendar == "XSHG":
+                data["currency"] = "CNY"
+            if history.source == "cn_a":
+                data["source"] = f"{history.source_detail} · A 股前复权日线"
+                data["source_note"] = "沪深 A 股 · 季 / 月 / 周 / 日"
             if not hourly and history.hourly_enabled:
                 data["hourly_deferred"] = True
             if history.source == "cn_direct":
