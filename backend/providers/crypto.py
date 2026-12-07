@@ -103,7 +103,7 @@ def candle_frame(rows, interval, now, *, okx=False):
     # Crypto daily files contain UTC labels, not New York session dates.
     frame = pd.DataFrame(records.values(), columns=FIELDS,
                          index=times.tz_localize(None) if interval == "1d" else times)
-    return normalize(frame, hourly=interval != "1d")
+    return normalize(frame, hourly=interval != "1d", clean_extended=False)
 
 
 class CryptoStore:
@@ -177,9 +177,10 @@ class CryptoStore:
         daily, observed = entries["1d"]
         data = History(symbol, daily, observed, "CRYPTO", "crypto", cached, warning,
                        calendar="24/7", hourly_enabled=True, source_detail=venue)
-        if "1h" in entries and "4h" in entries:
-            hours, h1_observed = entries["1h"]
-            four, h4_observed = entries["4h"]
+        if "1h" in entries or "4h" in entries:
+            empty = pd.DataFrame(columns=FIELDS, index=pd.DatetimeIndex([], tz="UTC"))
+            hours, h1_observed = entries.get("1h", (empty, entries.get("4h", (None, observed))[1]))
+            four, h4_observed = entries.get("4h", (None, None))
             data.hourly = HourlyHistory(hours, h1_observed, cached, True, four_hours=four,
                                         four_observed_at=h4_observed, default_source=venue.lower())
         return data
@@ -194,28 +195,38 @@ class CryptoStore:
         with self.lock:
             venue = self.preferred(symbol)
             fallback = None
+            fallback_score = 0
             # Reuse the current venue for an on-demand expansion. A refresh gives
             # Binance another chance and replaces the view as a whole on failover.
             order = (venue, *[item for item in VENUES if item != venue]) if venue and not refresh else VENUES
             for exchange in order:
                 entries = self.read(symbol, exchange, intervals)
-                if "1d" in entries and (fallback is None or len(entries) > len(fallback[1])):
-                    fallback = exchange, entries
                 changed = {}
+                failed = False
                 if not cache_only:
-                    try:
-                        with requests.Session() as session:
-                            session.trust_env = False
-                            session.proxies.update(self.proxies)
-                            for interval in intervals:
-                                if refresh or interval not in entries:
+                    with requests.Session() as session:
+                        session.trust_env = False
+                        session.proxies.update(self.proxies)
+                        for interval in intervals:
+                            if refresh or interval not in entries:
+                                try:
                                     existing = entries.get(interval, (None, None))[0]
                                     changed[interval] = self.fetch(session, exchange, symbol, interval, existing)
-                    except (HistoryUnavailable, requests.RequestException, ValueError, IndexError, KeyError, TypeError):
-                        continue
-                    self.write(symbol, exchange, changed)
-                    return self.history(symbol, exchange, {**entries, **changed}, not changed)
+                                except (HistoryUnavailable, requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+                                    failed = True
+                    if not failed:
+                        self.write(symbol, exchange, changed)
+                        return self.history(symbol, exchange, {**entries, **changed}, not changed)
+                available = {**entries, **changed}
+                score = len(available) * 2 + int(bool(changed))
+                if "1d" in available and score > fallback_score:
+                    fallback = exchange, available, changed
+                    fallback_score = score
             if fallback:
-                message = "交易所暂时无法刷新，正在显示已缓存的现货行情。"
-                return self.history(symbol, *fallback, True, message)
+                exchange, available, changed = fallback
+                if changed:
+                    self.write(symbol, exchange, changed)
+                message = ("交易所暂未提供全部周期，已显示可用的现货行情。" if len(available) < len(intervals)
+                           else "交易所暂时无法刷新全部周期，已保留可用行情。")
+                return self.history(symbol, exchange, available, not changed, message)
         raise HistoryUnavailable(f"Binance 和 OKX 暂无 {symbol} 可用现货行情，请检查代码、代理或稍后重试。")

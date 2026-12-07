@@ -26,6 +26,11 @@ ROOT_REQUIREMENTS = {
     "1M": (18, 4, "1W", "上市时间较短，月线暂不参考"),
     "1W": (18, 4, "1D", "上市时间较短，周线暂不参考"),
 }
+SPOT_ROOT_REQUIREMENTS = {
+    **ROOT_REQUIREMENTS,
+    "1D": (20, 2, "4H", "日线的收盘或拐点还不够"),
+    "4H": (20, 2, "1H", "4 小时的收盘或拐点还不够"),
+}
 
 
 def display_time(times: list[str], date: str) -> str:
@@ -121,6 +126,8 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
     intraday = history.hourly_enabled or history.hourly is not None
     hours = history.hourly if intraday else None
     market = MarketBars(history.daily, history.observed_at, now, hours, calendar_name=history.calendar)
+    spot_hours = market.always_open and intraday
+    root_requirements = SPOT_ROOT_REQUIREMENTS if spot_hours else ROOT_REQUIREMENTS
     factors = {**DEFAULT_FACTORS, **(factors or {})}
     etf = history.asset_type == "ETF" or (history.asset_type == "UNKNOWN" and history.symbol in KNOWN_ETF)
     overlap = .03 if etf and allow_etf_overlap else 0
@@ -166,8 +173,13 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
             for payload, bar in zip(row["bars"], bars):
                 payload["source"] = bar.source
         detection = None
-        if parent is None and level in ROOT_REQUIREMENTS:
-            minimum_bars, minimum_pivots, next_level, reason = ROOT_REQUIREMENTS[level]
+        if spot_hours and parent is None and level == "4H" and hours is None:
+            # The daily-only response can indicate that the hour histories are needed.
+            # It cannot decide between a 4H and 1H root before they are loaded.
+            row["message"] = history.hourly_warning or "小时行情待加载。"
+            continue
+        if parent is None and level in root_requirements:
+            minimum_bars, minimum_pivots, next_level, reason = root_requirements[level]
             detection = detect(bars, factors[level], gap, atr_by_period=atr)
             pivots = len(detection.pivots)
             if closed < minimum_bars or pivots < minimum_pivots:
@@ -177,10 +189,14 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                 row.update(skipped=True, message=message, pivot_count=pivots,
                            scenarios=waiting(message, f"先从{next_name}开始看。"))
                 continue
-        if level == "1D" and closed < 20:
+        if level == "1D" and closed < 20 and not spot_hours:
             message = "上市不足 20 个交易日，暂不数浪。"
             row.update(message=message, scenarios=waiting(message, "等日线收满 20 根再看。"))
             parent = row
+            continue
+        if spot_hours and parent is None and level == "1H" and closed < 20:
+            message = "1 小时收盘柱还不足 20 根，暂时先看 K 线。"
+            row.update(message=message, scenarios=waiting(message))
             continue
         if not bars:
             row["message"] = (history.hourly_warning or "小时行情还不够，请尝试刷新。") if hourly else "可用行情不足。"

@@ -91,7 +91,7 @@ def test_crypto_failover_is_for_all_intervals_and_cached_with_accurate_prices(tm
             assert result["levels"][level]["bars"][-1]["close"] == pytest.approx(.00000724)
         again = client.get("/api/waves/PEPEUSDT").json()
     assert again["cached"] and again["latest_close"] == result["latest_close"]
-    assert [(v, k) for v, _, k in calls] == [("Binance", "1d"), ("Binance", "4h"),
+    assert [(v, k) for v, _, k in calls] == [("Binance", "1d"), ("Binance", "4h"), ("Binance", "1h"),
                                              ("OKX", "1d"), ("OKX", "4h"), ("OKX", "1h")]
 
 
@@ -105,6 +105,57 @@ def test_us_prefix_keeps_etf_on_stock_route(tmp_path, monkeypatch):
     monkeypatch.setattr(store.provider, "fetch_daily", fetch)
     result = store.get("US:ETH", include_hourly=False)
     assert result.source == "yahoo" and result.calendar == "XNYS" and calls == ["ETH"]
+
+
+@pytest.mark.parametrize(("provider", "code"), [("cn_direct", "WIF-USDT"), ("auto", "CRYPTO:WIF")])
+def test_long_tail_spot_stays_six_levels_without_stock_data(tmp_path, monkeypatch, provider, code):
+    from test_spot_roots import new_spot
+    from backend.providers import auto
+
+    history = new_spot()
+    monkeypatch.setenv("WAVEDESK_PROVIDER", provider)
+    store = create_store(tmp_path / "config.yaml", tmp_path)
+    stock_store = store if provider == "cn_direct" else store.yahoo
+
+    def fail(*args, **kwargs):
+        pytest.fail("Spot cannot probe or load a stock provider")
+
+    monkeypatch.setattr(auto, "yahoo_reachable", fail)
+    monkeypatch.setattr(stock_store.provider, "fetch_daily", fail)
+    origins = {"1d": history.daily, "4h": history.hourly.four_hours, "1h": history.hourly.bars}
+
+    def fetch(session, venue, symbol, interval, existing):
+        assert venue == "Binance" and symbol == "WIF-USDT"
+        return origins[interval], history.observed_at
+
+    monkeypatch.setattr(stock_store.crypto, "fetch", fetch)
+    with TestClient(create_app(store, clock=lambda: history.observed_at)) as client:
+        daily = client.get(f"/api/waves/{code}?hourly=false").json()
+        assert daily["hourly_deferred"] and daily["highest_level"] == "4H"
+        result = client.get(f"/api/waves/{code}").json()
+    assert result["source"] == "Binance 现货 · 24/7" and result["symbol"] == "WIF-USDT"
+    assert tuple(result["levels"]) == LEVELS and result["highest_level"] == "4H"
+    assert all(result["levels"][key]["bars"] for key in ("4H", "1H"))
+
+
+def test_missing_native_four_hour_candles_can_be_aggregated_from_one_hour(tmp_path, monkeypatch):
+    from test_spot_roots import new_spot
+
+    history = new_spot()
+    spot = crypto.CryptoStore(tmp_path / "spot.sqlite3", {})
+
+    def fetch(session, venue, symbol, interval, existing):
+        if venue == "OKX" or interval == "4h":
+            raise HistoryUnavailable("interval unavailable")
+        return (history.daily if interval == "1d" else history.hourly.bars), history.observed_at
+
+    monkeypatch.setattr(spot, "fetch", fetch)
+    data = spot.get("WIF-USDT")
+    assert data.hourly_enabled and data.hourly.four_hours is None
+    market = MarketBars(data.daily, data.observed_at, data.observed_at, data.hourly, calendar_name=data.calendar)
+    assert all(market.frames[key] for key in ("4H", "1H"))
+    count = data.hourly.bars.loc[:"2026-11-22T03:00Z"].volume.sum()
+    assert market.frames["4H"][0].volume == count and market.frames["4H"][-1].is_forming
 
 
 def test_crypto_utc_sunday_native_four_hour_archive_and_forming_replay():

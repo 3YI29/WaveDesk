@@ -697,7 +697,7 @@ function renderRuler(level) {
 function renderPeriod() {
   const info = state.data;
   if (!info) return;
-  const startingHint = {"1W": "（上市较短）", "1D": "（短波段参考）"};
+  const startingHint = {"1W": "（上市较短）", "1D": "（短波段参考）", "4H": "（小时级参考）", "1H": "（小时级参考）"};
   byId("highest").textContent = "从" + frames[info.highest_level] + "开始看"
     + (startingHint[info.highest_level] || "");
   byId("scenario-frame").textContent = frames[state.frame] + " " + state.frame;
@@ -892,13 +892,24 @@ async function fetchWaves(symbol, refresh = false, keepRange = false, requestedS
     const parameters = new URLSearchParams(Object.entries(requestedSettings).filter(([k]) => k !== "palette"));
     const hourly = isHourly(state.frame);
     parameters.set("hourly", String(hourly));
-    const query = parameters.toString();
-    const data = await requestWaves(symbol, query, refresh);
+    let query = parameters.toString();
+    let data = await requestWaves(symbol, query, refresh);
+    if (token !== requestId) return;
+    if (data.currency === "USDT" && data.hourly_deferred && isHourly(data.highest_level)) {
+      parameters.set("hourly", "true");
+      query = parameters.toString();
+      data = await requestWaves(symbol, query);
+    }
     if (token !== requestId) return;
     if (keepRange && symbol === state.symbol) rangeToRestore = refreshRange(data);
     state.symbol = data.symbol;
     state.data = data;
-    if (!data.levels[state.frame]) {
+    if (previousSymbol !== data.symbol && data.currency === "USDT" && isHourly(data.highest_level)
+        && data.levels[state.frame]?.skipped && data.levels[data.highest_level]?.bars.length) {
+      state.frame = data.highest_level;
+      rangeToRestore = null;
+      setRange("cycle", false);
+    } else if (!data.levels[state.frame]) {
       state.frame = "1D";
       rangeToRestore = null;
       setRange("cycle", false);
