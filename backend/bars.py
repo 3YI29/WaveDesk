@@ -55,6 +55,7 @@ class Bar:
     low_on: str
     is_forming: bool
     source: str | None = None
+    confirmed_on: str | None = None
 
 
 @lru_cache(maxsize=8)
@@ -246,6 +247,8 @@ class MarketBars:
         resampler = data.resample(FREQUENCIES[level])
         # Offsets encode the same right-labelled bins as resample, including holiday Fridays.
         ends = self.period_ends[level]
+        mainland = self.calendar.name == "XSHG"
+        cutoff = min(self.final_closed_session, pd.Timestamp(end)) if end and mainland else self.final_closed_session
         out = []
         for endpoint, group in resampler:
             if group.empty:
@@ -253,20 +256,22 @@ class MarketBars:
             first, last = group.index[0], group.index[-1]
             scheduled = ends.loc[endpoint]
             label = last.date().isoformat()
-            incomplete = last < scheduled or scheduled > self.final_closed_session
-            if last < scheduled <= self.final_closed_session and last < data.index[-1]:
-                self.omitted_periods.add((level, endpoint.date().isoformat()))
-                continue
-            # Gaps between visible sessions invalidate the aggregate. The first partial listing
-            # period and the deliberately sliced first anchor period both begin at 'first'.
-            expected = self.sessions.loc[first:last].index
-            if len(group.index) != len(expected) or not (group.index == expected).all():
-                self.omitted_periods.add((level, endpoint.date().isoformat()))
-                continue
+            incomplete = scheduled > cutoff
+            if not mainland:
+                incomplete = incomplete or last < scheduled
+                if last < scheduled <= cutoff and last < data.index[-1]:
+                    self.omitted_periods.add((level, endpoint.date().isoformat()))
+                    continue
+                expected = self.sessions.loc[first:last].index
+                if not group.index.equals(expected):
+                    self.omitted_periods.add((level, endpoint.date().isoformat()))
+                    continue
+            # Suspensions don't move the date on which the market closes the period.
+            confirmed_on = scheduled.date().isoformat() if mainland and last < scheduled else None
             out.append(Bar(label, endpoint.date().isoformat(), float(group.open.iloc[0]),
                            float(group.high.max()), float(group.low.min()), float(group.close.iloc[-1]),
                            float(group.volume.sum()), group.high.idxmax().date().isoformat(),
-                           group.low.idxmin().date().isoformat(), bool(incomplete)))
+                           group.low.idxmin().date().isoformat(), bool(incomplete), confirmed_on=confirmed_on))
         return out
 
     def _extended_equity_hour(self, date, hour):
@@ -280,6 +285,15 @@ class MarketBars:
             return True
         close = self.sessions.loc[date].tz_convert(NY)
         return hour < min(20, close.hour + 4)
+
+    def defense_dates(self, level: str, last_bar: Bar, dates: list[str], count: int = 12) -> list[str]:
+        if len(dates) >= count or self.calendar.name != "XSHG" or level in HOURLY_LEVELS:
+            return dates
+        # Positions beyond the published holiday calendar are a drawing aid only.
+        last = max(pd.Timestamp(dates[-1] if dates else last_bar.period_end), self.sessions.index[-1])
+        guide = pd.date_range(last + pd.Timedelta(days=1), periods=count - len(dates),
+                              freq=FREQUENCIES.get(level, "B"))
+        return [*dates, *guide.strftime("%Y-%m-%d").tolist()]
 
     def future_dates(self, level: str, last_bar: Bar, count: int = 12) -> list[str]:
         if level in HOURLY_LEVELS:

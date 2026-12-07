@@ -1,6 +1,6 @@
 """Conditional Fibonacci projections. Future dates come from the exchange calendar."""
 from dataclasses import asdict
-from math import isfinite
+from math import exp, isfinite, log1p
 
 from .rules import Boundary, CORRECTION, IMPULSE
 from .bars import level_name
@@ -14,6 +14,16 @@ def waiting(reason: str, impact: str = "等大一级走势更清楚，再往下�
     return [{"id": i, "name": name, "visible": False, "trigger": reason,
              "targets": None, "invalidation": None, "parent_impact": impact, "points": []}
             for i, name in enumerate(NAMES, 1)]
+
+
+def transition_message(direction, bound, parent):
+    below = bound.breach == "below"
+    edge = "跌破" if below else "突破"
+    motion = "反弹" if direction > 0 else "回调"
+    trend = "上涨" if parent["direction"] > 0 else "下跌"
+    hold = "守住" if below else "反弹不过"
+    return (f"这一波小浪暂时走完了，先当反向{motion}看。{hold} {bound.price:.2f}，这段{motion}还能继续。"
+            f"一旦{edge}，就回到{level_name(parent['level'])}原来的{trend}节奏。")
 
 
 def reference_amplitude(count, direction, atr, progress, price, pivots):
@@ -178,6 +188,37 @@ def target_guidance(ruler, price, targets, direction):
     beyond = directional_levels(ruler, far, direction)
     tail = f"若继续{move}，再留意 {price_text(beyond[0])}。" if beyond else ""
     return f"{ahead}目标 {zone(targets)}。{tail}"
+
+
+def break_recovery(row, breach, ruler):
+    """Keep a known broken line visible while the larger structure is unresolved."""
+    scenarios = waiting("大周期走法待确认，先跟踪红色防守路径。")
+    last = row["bars"][-1]
+    price, border = last["close"], breach["price"]
+    side = -1 if breach["breach"] == "below" else 1
+    base = min(border, price) if side < 0 else max(border, price)
+    log_step = log1p((row["atr14_pct"] or 2.0) / 100)
+    near, far = (base * exp(side * log_step * ratio) for ratio in (.618, 1.618))
+    targets = sorted([near, far])
+    reclaim = "重新站回" if side < 0 else "重新跌回"
+    cross = "跌破" if side < 0 else "突破"
+    start = (f"已{cross} {border:.2f}。" if side * (price - border) >= 0
+             else f"现价已收回 {border:.2f}，再次{cross}时才看这条红线。")
+    dates = row["future_dates"]
+    points = [{"time": last["time"], "value": price}]
+    if dates:
+        if len(dates) >= 3:
+            points.append({"time": dates[0], "value": (base + price) / 2})
+        if len(dates) >= 2:
+            points.append({"time": dates[(len(dates) - 1) // 2], "value": near})
+        points.append({"time": dates[-1], "value": far})
+    release = Boundary(border, "above" if side < 0 else "below", breach["level"],
+                       f"{reclaim}防守价，停止沿用红线", last["time"])
+    scenarios[2].update(visible=True, route="break_recovery", targets=targets, points=points,
+                        invalidation=asdict(release),
+                        trigger=f"{start}{target_guidance(ruler, price, targets, side)}{reclaim} {border:.2f} 就收起红线。",
+                        parent_impact="等大周期收盘或确认新的转折后，再用新的高低点重数。")
+    return scenarios
 
 
 def describe_scenarios(row, ruler, parent):

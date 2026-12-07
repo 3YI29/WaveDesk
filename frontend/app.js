@@ -288,7 +288,7 @@ class BoundaryLabels {
         const width = Math.ceil(context.measureText(text).width) + 12;
         context.fillStyle = color("sheet");
         context.fillRect(x - width, center - 9, width, 18);
-        context.strokeStyle = color(label.inherited ? "amber" : "wave");
+        context.strokeStyle = color(label.recovery ? "red" : label.inherited ? "amber" : "wave");
         context.strokeRect(x - width + .5, center - 8.5, width - 1, 17);
         context.fillStyle = context.strokeStyle;
         context.fillText(text, x - width + 6, center);
@@ -564,7 +564,9 @@ function boundaryText(bound) {
 }
 
 function boundaryGroups(level) {
-  const bounds = level.constraints || [];
+  const bounds = [...(level.constraints || [])];
+  if (level.recovery) bounds.push(level.recovery);
+  const recoveryPrice = level.recovery?.price.toFixed(2);
   const groups = new Map();
   for (const bound of bounds) {
     const key = bound.price.toFixed(2);
@@ -572,9 +574,11 @@ function boundaryGroups(level) {
     groups.get(key).degrees.add(bound.level);
   }
   return [...groups.values()].map(({price, degrees}) => {
+    const recovery = price.toFixed(2) === recoveryPrice;
     const names = [...degrees].map((degree) => frameShort[degree]);
     const title = (names.length === 1 ? frames[[...degrees][0]] : names.join("/")) + "防守线";
-    return {price, title, inherited: [...degrees].some((degree) => degree !== level.level)};
+    return {price, title: recovery ? "红线解除价" : title, recovery,
+      inherited: [...degrees].some((degree) => degree !== level.level)};
   });
 }
 
@@ -622,7 +626,7 @@ function drawChart(surface, level) {
   for (const line of surface.hardLines) candles.removePriceLine(line);
   surface.boundaryGroups = boundaryGroups(level);
   surface.hardLines = surface.boundaryGroups.map((group) => candles.createPriceLine({
-    price: group.price, color: color(group.inherited ? "amber" : "wave"), lineWidth: 1,
+    price: group.price, color: color(group.recovery ? "red" : group.inherited ? "amber" : "wave"), lineWidth: 1,
     lineStyle: lib.LineStyle.Dashed, axisLabelVisible: false,
   }));
   surface.boundaryLabels.setData(surface.boundaryGroups);
@@ -713,7 +717,7 @@ function renderPeriod() {
   renderRuler(level);
   const transition = level.transition;
   const status = byId("chart-label");
-  status.textContent = localizeTimes(transition ? level.message : (level.status === "active" ? "" : level.message));
+  status.textContent = localizeTimes(transition || level.recovery ? level.message : (level.status === "active" ? "" : level.message));
   status.hidden = !status.textContent;
   const cards = level.scenarios.map((scenario, i) => {
     const card = element("article", "scenario");

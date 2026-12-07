@@ -177,7 +177,8 @@ class HistoryStore:
             return self.a_shares.get(symbol, refresh=refresh, cache_only=cache_only, include_hourly=False)
         bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh, cache_only)
         history = History(symbol, bars, observed, meta["asset_type"], self.name, cached, warning,
-                          calendar=self.provider.calendar, hourly_enabled=self.provider.has_hourly(symbol),
+                          calendar="XSHG" if cn_symbol(symbol) else self.provider.calendar,
+                          hourly_enabled=self.provider.has_hourly(symbol),
                           source_detail=meta.get("source_detail"))
         if history.hourly_enabled and include_hourly:
             try:

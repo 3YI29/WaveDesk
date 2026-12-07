@@ -1,5 +1,6 @@
 """Causal ATR reversal detector. A confirmed pivot is never moved."""
 from dataclasses import dataclass
+from math import log
 from typing import Mapping
 
 from .bars import Bar
@@ -29,6 +30,7 @@ class Detection:
 
 
 def wilder_atr(bars: list[Bar], length: int = 14) -> dict[str, float]:
+    """Wilder true range in log-price units, using closed bars only."""
     atr = {}
     ranges = []
     previous = None
@@ -36,10 +38,11 @@ def wilder_atr(bars: list[Bar], length: int = 14) -> dict[str, float]:
     for bar in bars:
         if bar.is_forming:
             continue
-        tr = bar.high - bar.low
+        high, low = log(bar.high), log(bar.low)
+        tr = high - low
         if previous is not None:
-            tr = max(tr, abs(bar.high - previous), abs(bar.low - previous))
-        previous = bar.close
+            tr = max(tr, abs(high - previous), abs(low - previous))
+        previous = log(bar.close)
         ranges.append(tr)
         if len(ranges) == length:
             value = sum(ranges) / length
@@ -83,13 +86,13 @@ def detect(bars: list[Bar], factor: float, gap: int = 2, seed: Pivot | None = No
                 lows = extreme(bar, -1, i)
             if highs is None or bar.high > highs[0].price:
                 highs = extreme(bar, 1, i)
-            up = i - lows[1] >= gap and bar.high >= lows[0].price + threshold
-            down = i - highs[1] >= gap and bar.low <= highs[0].price - threshold
+            up = i - lows[1] >= gap and log(bar.high / lows[0].price) >= threshold
+            down = i - highs[1] >= gap and log(highs[0].price / bar.low) >= threshold
             if up == down:
                 continue
             point, index, bar_time = lows if up else highs
             last_confirmation = i
-            pivots.append(Pivot(point.time, point.price, point.kind, bar.time, bar_time))
+            pivots.append(Pivot(point.time, point.price, point.kind, bar.confirmed_on or bar.time, bar_time))
             search = -point.kind
             candidate = beyond(point, index, i)
             continue
@@ -101,10 +104,11 @@ def detect(bars: list[Bar], factor: float, gap: int = 2, seed: Pivot | None = No
             candidate = fresh
             continue  # Same-bar high/low ordering cannot confirm a reversal.
         point, index, bar_time = candidate
+        reversal = (log(point.price / bar.low) if search > 0 else log(bar.high / point.price))
         if (i > index and i - last_confirmation >= gap
-                and search * (point.price - (bar.low if search > 0 else bar.high)) >= threshold
+                and reversal >= threshold
                 and search * (point.price - pivots[-1].price) > 0):
-            pivots.append(Pivot(point.time, point.price, point.kind, bar.time, bar_time))
+            pivots.append(Pivot(point.time, point.price, point.kind, bar.confirmed_on or bar.time, bar_time))
             last_confirmation = i
             search = -search
             candidate = beyond(point, index, i)

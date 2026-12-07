@@ -3,13 +3,14 @@ from bisect import bisect_left
 from collections import Counter
 from dataclasses import asdict, replace
 from datetime import datetime
+from math import expm1
 
 from .bars import DAILY_LEVELS, HOURLY_LEVELS, LEVELS, LEVEL_LABELS, MarketBars, level_name
 from .data import History
 from .pivots import Pivot, detect, wilder_atr
 from .rules import IMPULSE, CORRECTION, Boundary, active_boundary, read_count, root_candidates, child_candidates
 from .fibonacci import level_ruler
-from .scenarios import describe_scenarios, projections, waiting
+from .scenarios import break_recovery, describe_scenarios, projections, transition_message, waiting
 from .subdivision import nested_layers
 
 PRESETS = {
@@ -90,6 +91,30 @@ def _focus(bars, date: str | None) -> str | None:
     return display_time([b.time for b in bars], date) if date and bars else None
 
 
+def _unfinished_break(market, levels, top, factors, gap):
+    root = levels[top]
+    if root["breach"] and root["bars"][-1]["is_forming"]:
+        return top, root["breach"], "旧结构"
+    quarters = market.frames["3M"]
+    if (market.calendar.name != "XSHG" or top != "1M" or not root["active"]
+            or not quarters or not quarters[-1].is_forming):
+        return None
+    # If the quarter lacks enough relative-ATR turns to assign a count, keep a
+    # watch on the last confirmed weekly level before the larger monthly turn.
+    turn = root["active"]
+    if turn["direction"] >= 0 or len(quarters) < 2:
+        return None
+    weekly = detect(market.frames["1W"], factors["1W"], gap).pivots
+    prior = next((p for p in reversed(weekly) if p.kind == -1
+                  and p.time < turn["anchor_start_time"] and p.confirmed_at <= turn["available_since"]), None)
+    if prior is None or market.frames["1D"][-1].close >= prior.price:
+        return None
+    edge = Boundary(prior.price, "below", "1W", "上一段上涨之前的确认低点",
+                    max(turn["available_since"], quarters[-2].period_end))
+    breach = crossed(market, [edge])
+    return ("3M", breach, "上一段走势的周线防守位") if breach else None
+
+
 def analyze(history: History, now: datetime, factors: dict[str, float] | None = None,
             gap: int = 2, allow_etf_overlap: bool = False) -> dict:
     intraday = history.hourly_enabled or history.hourly is not None
@@ -108,6 +133,10 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
         times = [b.time for b in bars]
         closed = sum(not b.is_forming for b in bars)
         atr = wilder_atr(bars)
+        atr_pct = next((expm1(atr[b.period_end]) for b in reversed(bars)
+                        if not b.is_forming and b.period_end in atr), None)
+        atr_price = (next(b.close for b in reversed(bars) if not b.is_forming) * atr_pct
+                     if atr_pct is not None else None)
         upstream = None
         inherited = []
         if parent and parent["active"]:
@@ -129,7 +158,8 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                    pivot_count=0, pivots=[], confirmed_path=[], pending_path=[], wave_marks=[],
                    structure=None, active=None, parent=upstream, constraints=[], breach=None,
                    scenarios=waiting("等待可验证的活跃浪。"), future_dates=future_dates,
-                   focus_time=upstream["chart_time"] if upstream else None, atr14=None, transition=None)
+                   focus_time=upstream["chart_time"] if upstream else None, atr14=atr_price,
+                   atr14_pct=atr_pct * 100 if atr_pct is not None else None, transition=None)
         levels[level] = row
         if hourly and market.extended:
             for payload, bar in zip(row["bars"], bars):
@@ -144,7 +174,6 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                 next_name = level_name(next_level)
                 message = f"{reason}（{closed} 根已收盘、{pivots} 个确认拐点），以{next_name}为最高级。"
                 row.update(skipped=True, message=message, pivot_count=pivots,
-                           atr14=next(reversed(atr.values()), None),
                            scenarios=waiting(message, f"先从{next_name}开始看。"))
                 continue
         if level == "1D" and closed < 20:
@@ -193,7 +222,6 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
 
         pivots = detection.pivots
         row["pivot_count"] = len(pivots) - bool(upstream)
-        row["atr14"] = next(reversed(atr.values()), None)
         if parent and parent["active"] is None:
             parent_name = level_name(parent["level"])
             phrase = f"先等{parent_name}找出这段走势的起点。"
@@ -264,15 +292,7 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                       invalidation=asdict(local_bound))
         transition = None
         if phase == "after_subdivision" and upstream:
-            below = local_bound.breach == "below"
-            side = "跌破" if below else "突破"
-            candidate = "反向反弹" if direction > 0 else "反向回调"
-            parent_name = level_name(upstream["level"])
-            trend = "上涨" if upstream["direction"] > 0 else "下跌"
-            condition = "守住" if below else "反弹不过"
-            transition = (f"这一波小浪暂时走完了，先当{candidate}看。"
-                          f"{condition} {local_bound.price:.2f}，这段{'反弹' if direction > 0 else '回调'}还能继续。"
-                          f"一旦{side}，就回到{parent_name}原来的{trend}节奏。")
+            transition = transition_message(direction, local_bound, upstream)
         break_info = crossed(market, bounds, level=level)
         status, message = "active", "这段还在走，等收盘后确认下一次转折。"
         ancestor_conflict = (f"{level_name(parent['level'])}得重新数，这里先保留起点方便对照。"
@@ -301,12 +321,27 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
         parent = row
 
     nested_layers(market, levels, live_counts, factors, gap, overlap, completed_legs_violation)
+    recovery = _unfinished_break(market, levels, top, factors, gap)
     parts = []
     larger = None
     for level, row in levels.items():
         ruler = level_ruler(market, row, larger, live_counts.get(level))
         row["fibonacci"] = ruler
         describe_scenarios(row, ruler, larger)
+        if recovery and row["bars"]:
+            degree, breach, reference = recovery
+            label = "本季" if degree == "3M" else "本周期" if level == degree else level_name(degree)
+            cross = "跌破" if breach["breach"] == "below" else "突破"
+            turn = "低点" if breach["breach"] == "below" else "高点"
+            dates = market.defense_dates(level, market.frames[level][-1], row["future_dates"])
+            dates_note = "右侧超出已公布交易日历的日期仅供画图参考。" if dates != row["future_dates"] else ""
+            latest = row["bars"][-1]["close"]
+            reclaimed = latest > breach["price"] if breach["breach"] == "below" else latest < breach["price"]
+            tracking = "现价已回到防守线另一侧，红线暂作参考。" if reclaimed else "先跟踪红色防守路径。"
+            row.update(future_dates=dates, recovery=breach,
+                       message=f"{label}尚未收盘，{reference}已{cross} {breach['price']:.2f}。"
+                               f"{tracking}等{label}收盘或确认新{turn}后重数。{dates_note}")
+            row["scenarios"] = break_recovery(row, breach, ruler)
         larger = row
         if not row["active"]:
             continue
