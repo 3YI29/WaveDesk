@@ -8,6 +8,7 @@ import requests
 from .yahoo_chart import HEADERS, HOSTS
 from ..data import HistoryUnavailable
 from ..china import cn_symbol
+from ..symbols import crypto_symbol
 
 PROBE_SECONDS = 1.5
 PROBE_TTL = 300
@@ -54,6 +55,8 @@ class AutoHistoryStore:
         self.yahoo_ready = False
 
     def get(self, symbol, refresh=False, *, include_hourly=True):
+        if self.yahoo.crypto is not None and (crypto_symbol(symbol) or symbol.startswith("CRYPTO:")):
+            return self.yahoo.get(symbol, refresh=refresh, include_hourly=include_hourly)
         if cn_symbol(symbol) and self.yahoo.a_shares is not None:
             return self.yahoo.get(symbol, refresh=refresh, include_hourly=False)
         with self.probe_lock:

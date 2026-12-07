@@ -8,6 +8,7 @@ from math import expm1
 from .bars import DAILY_LEVELS, HOURLY_LEVELS, LEVELS, LEVEL_LABELS, MarketBars, level_name
 from .data import History
 from .pivots import Pivot, detect, wilder_atr
+from .prices import format_price
 from .rules import IMPULSE, CORRECTION, Boundary, active_boundary, read_count, root_candidates, child_candidates
 from .fibonacci import level_ruler
 from .scenarios import break_recovery, describe_scenarios, projections, transition_message, waiting
@@ -37,7 +38,7 @@ def crossed(market: MarketBars, bounds: list[Boundary], closed_only: bool = Fals
         subset = market.price_slice(level, bound.effective_from, closed_only=closed_only)
         if level in HOURLY_LEVELS and len(bound.effective_from) == 10:
             # Retain earlier daily breaches outside the rolling hourly archive.
-            first_hour_day = market.hour_prices.index[0][:10]
+            first_hour_day = market.intraday_prices(level).index[0][:10]
             historic = market.price_slice("1D", bound.effective_from, closed_only=True)
             prior = historic[historic.index < first_hour_day]
             breach = prior[prior.low.lt(bound.price) if bound.breach == "below" else prior.high.gt(bound.price)]
@@ -188,7 +189,7 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
 
         if upstream:
             anchor_time = upstream.get("child_anchor_time", upstream["anchor_start_time"])
-            if hourly and not market.hour_prices.index[0][:10] <= anchor_time <= times[-1]:
+            if hourly and not market.intraday_prices(level).index[0][:10] <= anchor_time <= times[-1]:
                 row["message"] = "大一级起点在当前小时行情范围外，先等行情补齐或大一级换浪。"
                 row["status"] = "blocked"
                 parent = row
@@ -303,7 +304,7 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
         elif break_info:
             edge = "跌破" if break_info["breach"] == "below" else "突破"
             status, message = ("invalidated", f"{break_info['date']} 已{edge}{level_name(break_info['level'])}"
-                               f"防守价 {break_info['price']:.2f}，这段走势要重看。")
+                               f"防守价 {format_price(break_info['price'])}，这段走势要重看。")
         elif count.done == 0:
             status = "provisional"
             message = transition or "目前先看这个起点，等下一次转折来确认。"
@@ -339,7 +340,7 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
             reclaimed = latest > breach["price"] if breach["breach"] == "below" else latest < breach["price"]
             tracking = "现价已回到防守线另一侧，红线暂作参考。" if reclaimed else "先跟踪红色防守路径。"
             row.update(future_dates=dates, recovery=breach,
-                       message=f"{label}尚未收盘，{reference}已{cross} {breach['price']:.2f}。"
+                       message=f"{label}尚未收盘，{reference}已{cross} {format_price(breach['price'])}。"
                                f"{tracking}等{label}收盘或确认新{turn}后重数。{dates_note}")
             row["scenarios"] = break_recovery(row, breach, ruler)
         larger = row

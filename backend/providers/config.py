@@ -17,9 +17,12 @@ def cached_store(data_root, name, provider, options):
     return HistoryStore(data_root / f"quotes_{name}_{identity}.sqlite3", provider, name=name)
 
 
-def enable_china(store, data_root):
+def enable_other_markets(store, data_root, proxy):
     from .cn_a import ChinaAProvider
+    from .crypto import CryptoStore
+    from .yahoo_chart import yahoo_proxies
     store.a_shares = cached_store(data_root, "cn_a", ChinaAProvider(), {})
+    store.crypto = CryptoStore(data_root / "quotes_crypto.sqlite3", yahoo_proxies(proxy))
     return store
 
 
@@ -35,6 +38,7 @@ def create_store(config_path=None, data_root=DATA):
     if selection not in {"auto", "yahoo", "cn_direct", "csv", "custom"}:
         raise ValueError("数据源只能选 auto、yahoo、cn_direct、csv 或 custom。")
     options = config.get(selection, {})
+    proxy = (config.get("proxy") or "").strip()
     if selection in {"yahoo", "auto"}:
         from .yahoo import YahooProvider
         yahoo_options = config.get("yahoo", {})
@@ -44,9 +48,9 @@ def create_store(config_path=None, data_root=DATA):
         unrestricted = requested == "all_us" or requested == ["SPY", "QQQ"]
         provider = YahooProvider(hourly_symbols=None if unrestricted else tuple(map(symbol_of, requested)),
                                  enable_futures_overnight=yahoo_options.get("enable_futures_overnight", True) is True,
-                                 proxy=(config.get("proxy") or "").strip())
+                                 proxy=proxy)
         cache_options = {**yahoo_options, "hourly_symbols": ["SPY", "QQQ"]} if requested == "all_us" and "hourly_symbols" in yahoo_options else yahoo_options
-        yahoo = enable_china(cached_store(data_root, "yahoo", provider, cache_options), data_root)
+        yahoo = enable_other_markets(cached_store(data_root, "yahoo", provider, cache_options), data_root, proxy)
         if selection == "yahoo":
             return yahoo
         from .auto import AutoHistoryStore
@@ -54,7 +58,7 @@ def create_store(config_path=None, data_root=DATA):
         return AutoHistoryStore(yahoo, cached_store(data_root, "cn_direct", ChinaDirectProvider(), {}))
     elif selection == "cn_direct":
         from .cn_direct import ChinaDirectProvider
-        return enable_china(cached_store(data_root, selection, ChinaDirectProvider(), options), data_root)
+        return enable_other_markets(cached_store(data_root, selection, ChinaDirectProvider(), options), data_root, proxy)
     elif selection == "csv":
         from .csv import CSVProvider
         provider = CSVProvider(data_root / "csv", calendar=options.get("calendar", "XNYS"),

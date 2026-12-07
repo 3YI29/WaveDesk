@@ -38,8 +38,18 @@ const iconPaths = {
   pin: "M8 4h8m-7 0v6l-3 3v2h12v-2l-3-3V4m-3 11v6",
 };
 const usd = new Intl.NumberFormat("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const format = (n) => Number.isFinite(n) ? usd.format(n) : "—";
-const quotePrice = (n) => (state.data?.currency === "CNY" ? "¥" : "$") + format(n);
+const quoteFormatters = new Map([[2, usd]]);
+const pricePrecision = () => state.data?.price_precision || 2;
+function format(n) {
+  if (!Number.isFinite(n)) return "—";
+  const digits = pricePrecision();
+  if (!quoteFormatters.has(digits)) {
+    quoteFormatters.set(digits, new Intl.NumberFormat("en-US", {minimumFractionDigits: digits, maximumFractionDigits: digits}));
+  }
+  return quoteFormatters.get(digits).format(n);
+}
+const quotePrice = (n) => state.data?.currency === "USDT" ? format(n) + " USDT"
+  : (state.data?.currency === "CNY" ? "¥" : "$") + format(n);
 const root = document.documentElement;
 const form = byId("config");
 let view;
@@ -77,7 +87,7 @@ function save() {
 }
 
 function stockCode(input) {
-  return typeof input === "string" && input.length <= 24 && /^[A-Z0-9]+(?:[.=-][A-Z0-9]+)*$/.test(input);
+  return typeof input === "string" && input.length <= 32 && /^(?:(?:CRYPTO|US):)?[A-Z0-9]+(?:[.=-][A-Z0-9]+)*$/.test(input);
 }
 
 function setIcon(node, name) {
@@ -566,15 +576,16 @@ function boundaryText(bound) {
 function boundaryGroups(level) {
   const bounds = [...(level.constraints || [])];
   if (level.recovery) bounds.push(level.recovery);
-  const recoveryPrice = level.recovery?.price.toFixed(2);
+  const digits = pricePrecision();
+  const recoveryPrice = level.recovery?.price.toFixed(digits);
   const groups = new Map();
   for (const bound of bounds) {
-    const key = bound.price.toFixed(2);
+    const key = bound.price.toFixed(digits);
     if (!groups.has(key)) groups.set(key, {price: Number(key), degrees: new Set()});
     groups.get(key).degrees.add(bound.level);
   }
   return [...groups.values()].map(({price, degrees}) => {
-    const recovery = price.toFixed(2) === recoveryPrice;
+    const recovery = price.toFixed(digits) === recoveryPrice;
     const names = [...degrees].map((degree) => frameShort[degree]);
     const title = (names.length === 1 ? frames[[...degrees][0]] : names.join("/")) + "防守线";
     return {price, title: recovery ? "红线解除价" : title, recovery,
@@ -584,6 +595,9 @@ function boundaryGroups(level) {
 
 function drawChart(surface, level) {
   const {candles, confirmed, pending, paths, lib} = surface;
+  const precision = pricePrecision();
+  candles.applyOptions({priceFormat: {type: "price", precision, minMove: 10 ** -precision}});
+  surface.chart.applyOptions({localization: {priceFormatter: format}});
   // Release line data before candle times are reindexed for another symbol or period.
   const slotMode = state.rangeMode;
   if (surface.plottedBars !== level.bars || surface.slotMode !== slotMode) {

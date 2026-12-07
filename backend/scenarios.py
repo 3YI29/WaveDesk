@@ -5,6 +5,7 @@ from math import exp, isfinite, log1p
 from .rules import Boundary, CORRECTION, IMPULSE
 from .bars import level_name
 from .fibonacci import price_text
+from .prices import format_price
 
 NAMES = ("正常顺势走（主看）", "走强加速 / 横盘磨人", "破位走坏（认错重看）")
 EXTENSIONS = (.618, 1.0, 1.618, 2.0, 2.618, 3.618, 4.236, 5.236, 6.854)
@@ -22,7 +23,7 @@ def transition_message(direction, bound, parent):
     motion = "反弹" if direction > 0 else "回调"
     trend = "上涨" if parent["direction"] > 0 else "下跌"
     hold = "守住" if below else "反弹不过"
-    return (f"这一波小浪暂时走完了，先当反向{motion}看。{hold} {bound.price:.2f}，这段{motion}还能继续。"
+    return (f"这一波小浪暂时走完了，先当反向{motion}看。{hold} {format_price(bound.price)}，这段{motion}还能继续。"
             f"一旦{edge}，就回到{level_name(parent['level'])}原来的{trend}节奏。")
 
 
@@ -129,12 +130,12 @@ def projections(last_time: str, price: float, dates: list[str], count, active: d
                         primary, impact)
             elif d * (retest-price) < 0:
                 shallow = clip(price - d * amplitude * .236)
-                if f"{retest:.2f}" == f"{shallow:.2f}":
+                if f"{format_price(retest)}" == f"{format_price(shallow)}":
                     shallow = price
                     compact = price + (retest - price) * .618
-                    if f"{compact:.2f}" != f"{price:.2f}":
+                    if f"{format_price(compact)}" != f"{format_price(price)}":
                         retest = compact
-                if f"{retest:.2f}" != f"{shallow:.2f}":
+                if f"{format_price(retest)}" != f"{format_price(shallow)}":
                     publish(1, "range",
                             retest, shallow, [(0, retest), (2, shallow), (4, retest)], primary, impact)
                 else:
@@ -169,7 +170,7 @@ def directional_levels(ruler, price, direction, *, limit=None):
 
 
 def zone(prices):
-    return f"{prices[0]:.2f}–{prices[-1]:.2f}"
+    return f"{format_price(prices[0])}–{format_price(prices[-1])}"
 
 
 def target_guidance(ruler, price, targets, direction):
@@ -202,8 +203,8 @@ def break_recovery(row, breach, ruler):
     targets = sorted([near, far])
     reclaim = "重新站回" if side < 0 else "重新跌回"
     cross = "跌破" if side < 0 else "突破"
-    start = (f"已{cross} {border:.2f}。" if side * (price - border) >= 0
-             else f"现价已收回 {border:.2f}，再次{cross}时才看这条红线。")
+    start = (f"已{cross} {format_price(border)}。" if side * (price - border) >= 0
+             else f"现价已收回 {format_price(border)}，再次{cross}时才看这条红线。")
     dates = row["future_dates"]
     points = [{"time": last["time"], "value": price}]
     if dates:
@@ -216,7 +217,7 @@ def break_recovery(row, breach, ruler):
                        f"{reclaim}防守价，停止沿用红线", last["time"])
     scenarios[2].update(visible=True, route="break_recovery", targets=targets, points=points,
                         invalidation=asdict(release),
-                        trigger=f"{start}{target_guidance(ruler, price, targets, side)}{reclaim} {border:.2f} 就收起红线。",
+                        trigger=f"{start}{target_guidance(ruler, price, targets, side)}{reclaim} {format_price(border)} 就收起红线。",
                         parent_impact="等大周期收盘或确认新的转折后，再用新的高低点重数。")
     return scenarios
 
@@ -240,7 +241,7 @@ def describe_scenarios(row, ruler, parent):
         targets = item["targets"]
         bound = item["invalidation"]
         border = bound["price"]
-        hold = f"守住 {border:.2f}" if bound["breach"] == "below" else f"价格还没突破 {border:.2f}"
+        hold = f"守住 {format_price(border)}" if bound["breach"] == "below" else f"价格还没突破 {format_price(border)}"
         if route == "follow":
             pause = "小回踩稳住" if up else "短线反弹走弱"
             guide = target_guidance(ruler, price, targets, d)
@@ -251,7 +252,7 @@ def describe_scenarios(row, ruler, parent):
             if route == "pullback":
                 restart = item["points"][-1]["value"]
                 item["trigger"] = (f"只要{hold}，先观察这次{retest}。{guide}"
-                                   f"如果在目标区转头，再看能不能回到 {restart:.2f}。")
+                                   f"如果在目标区转头，再看能不能回到 {format_price(restart)}。")
             else:
                 item["trigger"] = f"如果{retest}走得更深，{guide}在目标区反复拉锯，整理时间就会拉长。"
         elif route == "extend":
@@ -267,16 +268,16 @@ def describe_scenarios(row, ruler, parent):
             breach = row["breach"]
             opener = f"{breach['date']} 已{cross}" if breach else f"一旦{cross}"
             guide = target_guidance(ruler, price, targets, side)
-            item["trigger"] = f"{opener} {border:.2f}，前两种看法先放下。{guide}"
+            item["trigger"] = f"{opener} {format_price(border)}，前两种看法先放下。{guide}"
             if parent_bound:
                 crossing = "跌破" if parent_bound["breach"] == "below" else "突破"
                 bigger_price = parent_bound["price"]
                 together = crossing == cross and side * (border - bigger_price) >= 0
                 if together:
-                    impact = f"这个走法也穿过了{parent_name}的防守价 {bigger_price:.2f}，两个周期一起重看。"
+                    impact = f"这个走法也穿过了{parent_name}的防守价 {format_price(bigger_price)}，两个周期一起重看。"
                 else:
                     impact = (f"先重看当前周期。{parent_name}还按原来的节奏看，等价格{crossing}它自己的防守价 "
-                              f"{bigger_price:.2f}，再把{parent_name}一起重看。")
+                              f"{format_price(bigger_price)}，再把{parent_name}一起重看。")
             else:
                 impact = "这是当前最大周期的防守线。破了就从上一个确认的高低点重新数，小周期跟着重排。"
             transition = row.get("transition")

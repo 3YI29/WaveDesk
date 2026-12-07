@@ -2,6 +2,7 @@
 from bisect import bisect_left
 
 from .bars import HOURLY_LEVELS, utc_label
+from .prices import format_price
 from .rules import CORRECTION, IMPULSE
 
 RETRACEMENTS = (.236, .382, .500, .618, .786)
@@ -9,22 +10,22 @@ EXTENSIONS = (1.272, 1.618)
 
 
 def price_text(level):
-    return f"{level['ratio']:.3f}（{level['price']:.2f}）"
+    return f"{level['ratio']:.3f}（{format_price(level['price'])}）"
 
 
 def price_position(levels, current):
     ordered = sorted(levels, key=lambda item: item["price"])
-    exact = next((item for item in ordered if f"{item['price']:.2f}" == f"{current:.2f}"), None)
+    exact = next((item for item in ordered if f"{format_price(item['price'])}" == f"{format_price(current)}"), None)
     if exact:
-        return {"state": "at", "lower": exact, "upper": exact}, f"现价 {current:.2f} 正好在 {price_text(exact)} 附近"
+        return {"state": "at", "lower": exact, "upper": exact}, f"现价 {format_price(current)} 正好在 {price_text(exact)} 附近"
     index = bisect_left([item["price"] for item in ordered], current)
     lower = ordered[index - 1] if index else None
     upper = ordered[index] if index < len(ordered) else None
     if lower and upper:
         return ({"state": "between", "lower": lower, "upper": upper},
-                f"现价 {current:.2f} 位于 {price_text(lower)} 与 {price_text(upper)} 之间")
+                f"现价 {format_price(current)} 位于 {price_text(lower)} 与 {price_text(upper)} 之间")
     return ({"state": "above" if lower else "below", "lower": lower, "upper": upper},
-            f"现价 {current:.2f} 在 {price_text(lower or upper)} {'上方' if lower else '下方'}")
+            f"现价 {format_price(current)} 在 {price_text(lower or upper)} {'上方' if lower else '下方'}")
 
 
 def build_ruler(start, end, current, *, source, confirmed, available_since=None):
@@ -40,8 +41,8 @@ def build_ruler(start, end, current, *, source, confirmed, available_since=None)
     return dict(start=start, end=end, direction=1 if delta > 0 else -1, source=source,
                 confirmed=confirmed, available_since=available_since, current_price=current,
                 levels=levels, position=pos, position_desc=desc,
-                anchor_desc=(f"标尺基准：{start['time']} {'低点' if delta > 0 else '高点'} {start['price']:.2f}"
-                             f" → {end['time']} {'高点' if delta > 0 else '低点'} {end['price']:.2f}"))
+                anchor_desc=(f"标尺基准：{start['time']} {'低点' if delta > 0 else '高点'} {format_price(start['price'])}"
+                             f" → {end['time']} {'高点' if delta > 0 else '低点'} {format_price(end['price'])}"))
 
 
 def pullback_origin(row, count):

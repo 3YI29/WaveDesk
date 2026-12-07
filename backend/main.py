@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .data import HistoryUnavailable, QUICK, symbol_of
+from .prices import price_decimals
 from .providers.config import create_store
 from .engine import PRESETS, analyze
 from .paths import DATA, EXPORTS, ROOT
@@ -86,7 +87,10 @@ def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):
                 history = store.get(history.symbol, refresh=True, include_hourly=hourly)
                 now = clock()
             data = analyze(history, now, **config)
-            data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct", "cn_a"} and stale and not refresh
+            data["auto_refresh_due"] = history.source in {"yahoo", "cn_direct", "cn_a", "crypto"} and stale and not refresh
+            if history.source == "crypto":
+                data.update(currency="USDT", price_precision=price_decimals(data["latest_close"]),
+                            source=f"{history.source_detail} 现货 · 24/7", source_note="UTC 全天行情")
             if history.calendar == "XSHG":
                 data["currency"] = "CNY"
             if history.source == "cn_a":

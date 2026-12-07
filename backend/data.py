@@ -13,6 +13,7 @@ import pandas as pd
 
 from .bars import NY, calendar
 from .china import cn_symbol
+from .symbols import crypto_symbol
 
 FIELDS = ("open", "high", "low", "close", "volume")
 QUICK = ("SPY", "QQQ", "DIA", "IWM")
@@ -24,8 +25,8 @@ class HistoryUnavailable(Exception):
 
 def symbol_of(value: str) -> str:
     value = value.strip().upper()
-    if len(value) > 24 or not re.fullmatch(r"[A-Z0-9]+(?:[.=-][A-Z0-9]+)*", value):
-        raise ValueError("请输入有效代码，例如 QQQ、00700.HK 或 BTC-USD。")
+    if len(value) > 32 or not re.fullmatch(r"(?:(?:CRYPTO|US):)?[A-Z0-9]+(?:[.=-][A-Z0-9]+)*", value):
+        raise ValueError("请输入有效代码，例如 QQQ、600519 或 BTC-USDT。")
     return cn_symbol(value) or value
 
 
@@ -52,6 +53,9 @@ class HourlyHistory:
     cached: bool = False
     extended: bool = False
     sources: dict | None = None
+    four_hours: pd.DataFrame | None = None
+    four_observed_at: datetime | None = None
+    default_source: str = "yahoo_etf"
 
 
 def outside_regular(index: pd.DatetimeIndex, interval: str):
@@ -103,6 +107,7 @@ class HistoryStore:
         self.path, self.provider = path, provider
         self.name = name or type(provider).__name__
         self.a_shares = a_shares
+        self.crypto = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = Lock()
         with closing(self.connect()) as db, db:
@@ -139,7 +144,7 @@ class HistoryStore:
             fetch = self.provider.fetch_daily if kind == "1d" else self.provider.fetch_hourly
             try:
                 observed = datetime.now(timezone.utc)
-                raw = fetch(symbol)
+                raw = fetch(symbol.removeprefix("US:"))
                 if raw is None:
                     return None
                 bars = normalize(raw, hourly=kind == "1h")
@@ -173,12 +178,17 @@ class HistoryStore:
 
     def get(self, symbol, refresh=False, *, cache_only=False, include_hourly=True):
         symbol = symbol_of(symbol)
+        spot = crypto_symbol(symbol) if self.crypto is not None else None
+        if spot:
+            return self.crypto.get(spot, refresh=refresh, cache_only=cache_only, include_hourly=include_hourly)
+        if symbol.startswith("CRYPTO:") and self.crypto is not None:
+            raise ValueError("加密代码请用 BTC、BTC-USDT 或 CRYPTO:BTC 这样的写法。")
         if self.a_shares is not None and cn_symbol(symbol):
             return self.a_shares.get(symbol, refresh=refresh, cache_only=cache_only, include_hourly=False)
         bars, observed, meta, cached, warning = self._get(symbol, "1d", refresh, cache_only)
         history = History(symbol, bars, observed, meta["asset_type"], self.name, cached, warning,
                           calendar="XSHG" if cn_symbol(symbol) else self.provider.calendar,
-                          hourly_enabled=self.provider.has_hourly(symbol),
+                          hourly_enabled=self.provider.has_hourly(symbol.removeprefix("US:")),
                           source_detail=meta.get("source_detail"))
         if history.hourly_enabled and include_hourly:
             try:
