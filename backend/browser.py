@@ -1,4 +1,5 @@
-"""Open the local WaveDesk page in a stand-alone browser window when available."""
+"""Open the local WaveDesk page using the system browser."""
+from contextlib import contextmanager
 import ctypes
 import logging
 import os
@@ -6,11 +7,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Lock
 import webbrowser
 
 import yaml
 
 from .paths import ROOT
+
+WINDOWS_DLL_LOCK = Lock()
 
 
 def chromium_browsers():
@@ -29,6 +33,21 @@ def chromium_browsers():
             yield Path(executable)
 
 
+@contextmanager
+def windows_system_dll_search():
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        yield
+        return
+    # A system browser must not inherit the bundled Python DLL search path.
+    with WINDOWS_DLL_LOCK:
+        kernel = ctypes.windll.kernel32
+        kernel.SetDllDirectoryW(None)
+        try:
+            yield
+        finally:
+            kernel.SetDllDirectoryW(sys._MEIPASS)
+
+
 def start_external(args, *, env=None, **options):
     env = os.environ.copy() if env is None else env.copy()
     frozen = getattr(sys, "frozen", False)
@@ -38,27 +57,20 @@ def start_external(args, *, env=None, **options):
             env.pop("LD_LIBRARY_PATH", None)
         else:
             env["LD_LIBRARY_PATH"] = original
-    if frozen and sys.platform == "win32":
-        kernel = ctypes.windll.kernel32
-        # Browsers must resolve their own DLLs, not the PyInstaller bundle's.
-        kernel.SetDllDirectoryW(None)
-        try:
-            return subprocess.Popen(args, env=env, **options)
-        finally:
-            kernel.SetDllDirectoryW(sys._MEIPASS)
-    return subprocess.Popen(args, env=env, **options)
+    with windows_system_dll_search():
+        return subprocess.Popen(args, env=env, **options)
 
 
-def open_browser(url, directory):
+def open_browser(url, directory) -> bool:
     """Use the system browser unless Chrome was explicitly requested."""
     if os.environ.get("WAVEDESK_NO_BROWSER") == "1":
-        return
+        return True
     try:
         config = directory / "config.yaml"
         if not config.is_file():
             config = ROOT / "config.yaml"
         options = yaml.safe_load(config.read_text(encoding="utf-8")) if config.is_file() else {}
-        mode = (options or {}).get("app_browser", "default")
+        mode = options.get("app_browser", "default") if isinstance(options, dict) else "default"
     except (OSError, ValueError, yaml.YAMLError):
         logging.exception("Could not read browser preference")
         mode = "default"
@@ -67,7 +79,7 @@ def open_browser(url, directory):
             if executable.is_file():
                 try:
                     start_external([str(executable), url])
-                    return
+                    return True
                 except OSError:
                     logging.warning("Could not open %s", executable)
     library_path = os.environ.get("LD_LIBRARY_PATH")
@@ -79,10 +91,16 @@ def open_browser(url, directory):
         else:
             os.environ["LD_LIBRARY_PATH"] = original
     try:
-        if not webbrowser.open(url):
+        with windows_system_dll_search():
+            # webbrowser.open() can try Edge when the Windows URL association fails.
+            opened = (webbrowser.get("windows-default").open(url) if sys.platform == "win32"
+                      else webbrowser.open(url))
+        if not opened:
             logging.warning("Open WaveDesk manually at %s", url)
+        return bool(opened)
     except (OSError, webbrowser.Error):
         logging.exception("Could not open the default browser; WaveDesk is available at %s", url)
+        return False
     finally:
         if reset_library_path:
             if library_path is None:

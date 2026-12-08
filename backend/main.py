@@ -13,6 +13,7 @@ from .data import HistoryUnavailable, QUICK, symbol_of
 from .prices import price_decimals
 from .providers.config import create_store
 from .engine import PRESETS, analyze
+from .gravity import GravityOptions, gravity_settings
 from .paths import DATA, EXPORTS, ROOT
 
 AUTO_REFRESH_AGE = timedelta(minutes=15)
@@ -33,11 +34,12 @@ def settings(
     k1h: float | None = Query(None, ge=.2, le=8),
     min_gap: int | None = Query(None, ge=1, le=20),
     etf_overlap: bool = False,
+    gravity: GravityOptions = Depends(gravity_settings),
 ):
     factors, gap = PRESETS[preset]
     overrides = {"3M": k3m, "1M": k1m, "1W": k1w, "1D": k1d, "4H": k4h, "1H": k1h}
     factors = {level: value if value is not None else factors[level] for level, value in overrides.items()}
-    return dict(factors=factors, gap=min_gap or gap, allow_etf_overlap=etf_overlap)
+    return dict(factors=factors, gap=min_gap or gap, allow_etf_overlap=etf_overlap, gravity=gravity)
 
 
 def create_app(store=None, clock=lambda: datetime.now(timezone.utc)):

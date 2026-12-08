@@ -10,16 +10,15 @@ import sys
 from threading import Thread
 from time import monotonic, sleep
 
-import uvicorn
-from backend.browser import open_browser
 from backend.paths import DATA, configure_runtime
-from backend.session import TabSession
 
 HOST = "127.0.0.1"
 
 
 class LocalServer:
     def __init__(self, app):
+        import uvicorn
+
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if os.name == "nt":
@@ -83,8 +82,27 @@ def smoke_check(url, symbol=None):
         logging.info("%s levels: %s", symbol, ", ".join(waves["levels"]))
 
 
+def show_windows_message(title, message):
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            ctypes.windll.user32.MessageBoxW(None, message, title, 0x10030)
+        except OSError:
+            logging.exception("Could not display the WaveDesk diagnostic dialog")
+
+
+def launch_browser(url, directory):
+    from backend.browser import open_browser
+
+    if not open_browser(url, directory):
+        message = f"默认浏览器未能打开。请在启动后 60 秒内，把这个地址粘贴到浏览器：\n\n{url}"
+        show_windows_message("WaveDesk 已启动", message)
+
+
 def run_desktop(directory, args=()):
     from backend.main import create_app
+    from backend.session import TabSession
     from backend.updates import ReleaseUpdater, cleanup_update
 
     session = TabSession(directory)
@@ -102,24 +120,30 @@ def run_desktop(directory, args=()):
             smoke_check(server.url)
             cleanup_update(directory, Path(args[1]))
         updater.check()
-        Thread(target=open_browser, args=(server.url, directory), daemon=True).start()
+        Thread(target=launch_browser, args=(server.url, directory), daemon=True).start()
         session.wait(server.thread.is_alive, updater.busy)
 
 
 def main():
+    interactive = not sys.argv[1:]
+    log_path = DATA / "desktop.log"
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "--update-helper":
             from backend.updates import helper_main
             return helper_main(Path(sys.argv[2]))
         configure_runtime()
-        logging.basicConfig(filename=DATA / "desktop.log", encoding="utf-8", level=logging.INFO)
+        logging.basicConfig(filename=log_path, encoding="utf-8", level=logging.INFO)
         if sys.stderr is None:
-            sys.stderr = sys.stdout = (DATA / "desktop.log").open("a", encoding="utf-8")
+            sys.stderr = sys.stdout = log_path.open("a", encoding="utf-8")
         run_desktop(DATA, sys.argv[1:])
     except KeyboardInterrupt:
         return 0
-    except Exception:
+    except Exception as error:
         logging.exception("WaveDesk startup failed")
+        if interactive:
+            hint = ("请完整解压 ZIP 到你有写入权限的目录，再打开 WaveDesk.exe。"
+                    if isinstance(error, PermissionError) else "请把下面的错误发给开发者。")
+            show_windows_message("WaveDesk 启动失败", f"{hint}\n\n{type(error).__name__}: {error}\n\n日志位置：\n{log_path}")
         return 1
     return 0
 

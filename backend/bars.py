@@ -77,7 +77,9 @@ class MarketBars:
         self.calendar = calendar(daily.index[0].year - 1, self.as_of.year + 4, calendar_name)
         self.tz = self.calendar.tz
         self.always_open = self.calendar.name == "24/7"
-        self.frequencies = {**FREQUENCIES, "1W": "W-SUN"} if self.always_open else FREQUENCIES
+        self.frequencies = {**FREQUENCIES, "12M": "YE"}
+        if self.always_open:
+            self.frequencies["1W"] = "W-SUN"
         today = self.as_of.tz_convert(self.tz).date()
         data = daily.loc[:pd.Timestamp(today)]
         if self.as_of < pd.Timestamp(observed_at) and not data.empty:

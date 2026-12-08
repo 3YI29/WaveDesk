@@ -7,7 +7,9 @@
   <title>WaveDesk · 六级串联数浪</title>
   <link rel="icon" href="/static/wavedesk.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/gravity.css">
   <script defer src="/static/vendor/lightweight-charts.js"></script>
+  <script defer src="/static/gravity.js"></script>
   <script defer src="/static/app.js"></script>
   <script defer src="/static/update.js"></script>
 </head>
@@ -54,12 +56,22 @@
         <figcaption class="legend">
           <label class="layer-toggle"><input type="checkbox" id="show-skeleton" checked><i class="swatch skeleton"></i>大一级主浪</label>
           <label class="layer-toggle"><input type="checkbox" id="show-fibonacci" checked><i class="swatch fib"></i>斐波那契标尺</label>
+          <label class="layer-toggle"><input type="checkbox" data-gravity-toggle>MA5 引力矩阵</label>
           <span id="as-of" class="secondary">正在读取行情…</span>
           <span class="attribution"><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></span>
         </figcaption>
       </figure>
     </section>
     <aside class="rail" aria-label="多周期分析">
+      <section id="gravity-panel" class="gravity-panel" hidden>
+        <div class="section-title"><h2>MA5 引力矩阵</h2><span id="gravity-frame" class="secondary"></span></div>
+        <p class="gravity-summary"><span class="secondary">加权</span><strong id="gravity-score"></strong><span id="gravity-direction"></span><span id="gravity-counts" class="secondary"></span></p>
+        <table class="gravity-table" aria-label="各周期前瞻 MA5 与乖离">
+          <thead><tr><th>周期</th><th>前瞻 MA5</th><th>乖离</th><th>回归</th><th>历史分位</th></tr></thead>
+          <tbody id="gravity-rows"></tbody>
+        </table>
+        <p class="gravity-source-note secondary">按现价不变推算 · N/A 表示该档未算出。</p>
+      </section>
       <p id="chart-label" class="chart-label" hidden></p>
       <section>
         <div class="section-title"><h2 id="hierarchy-title">周期串联</h2><span id="highest" class="secondary"></span></div>
@@ -104,6 +116,20 @@
         <option value="cn">红涨绿跌</option>
       </select>
     </label>
+    <fieldset class="gravity-settings">
+      <legend>MA5 引力矩阵</legend>
+      <div class="param-grid">
+        <label>前瞻步数<input type="number" name="gravity_steps" min="1" max="5" required></label>
+        <label>回溯长度<input type="number" name="gravity_length" min="10" max="250" required></label>
+        <label>超跌分位 %<input type="number" name="gravity_lower" min="1" max="50" step="any" required></label>
+        <label>超涨分位 %<input type="number" name="gravity_upper" min="50" max="99" step="any" required></label>
+      </div>
+      <details>
+        <summary>周期权重与最少样本数</summary>
+        <div id="gravity-weights" class="gravity-weights"></div>
+        <label class="param-row">最少分位样本<input type="number" name="gravity_minimum" min="5" max="50" required></label>
+      </details>
+    </fieldset>
     <div class="dialog-actions"><button type="button" id="reset">恢复默认</button><button class="primary" type="submit">应用参数</button></div>
   </form>
 </dialog>

@@ -6,7 +6,7 @@ const presets = {
   standard: {k3m: 1.4, k1m: 1.5, k1w: 1.6, k1d: 1.8, k4h: 1.8, k1h: 2, min_gap: 2},
   macro: {k3m: 1.8, k1m: 2, k1w: 2.2, k1d: 2.5, k4h: 2.2, k1h: 2.5, min_gap: 2},
 };
-const defaults = {...presets.standard, etf_overlap: false, palette: "us"};
+const defaults = {...presets.standard, ...gravityDefaults, etf_overlap: false, palette: "us"};
 const legacy = {k3m: 1.5, k1m: 1.8, k1w: 2, k1d: 2.2, min_gap: 2};
 const frames = {"3M": "季线", "1M": "月线", "1W": "周线", "1D": "日线", "4H": "4 小时", "1H": "1 小时"};
 const frameShort = {"3M": "季", "1M": "月", "1W": "周", "1D": "日", "4H": "4时", "1H": "1时"};
@@ -21,7 +21,7 @@ const localizeTimes = (text) => text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2
 const quick = ["SPY", "QQQ", "DIA", "IWM"];
 const names = {SPY: "标普 500 ETF", QQQ: "纳斯达克 100 ETF", DIA: "道琼斯 ETF", IWM: "罗素 2000 ETF"};
 const state = {symbol: "SPY", frame: "1D", settings: {...defaults}, theme: "light", shown: [true, true, true],
-  data: null, rangeMode: "cycle", skeleton: true, fibonacci: true};
+  data: null, rangeMode: "cycle", skeleton: true, fibonacci: true, gravityEnabled: false};
 const iconPaths = {
   search: "M15 15l4 4 M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z",
   star: "m12 3 2.7 5.7 6.3.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.3-.9Z",
@@ -68,6 +68,7 @@ function restorePreferences(saved) {
   }
   state.skeleton = saved.skeleton !== false;
   state.fibonacci = saved.fibonacci !== false;
+  state.gravityEnabled = saved.gravityEnabled === true;
   if (saved.theme === "dark") state.theme = "dark";
   if (Object.hasOwn(frames, saved.frame)) state.frame = saved.frame;
   if (stockCode(saved.symbol)) state.symbol = saved.symbol;
@@ -75,7 +76,7 @@ function restorePreferences(saved) {
 
 function save() {
   const preferences = {settings: {...state.settings}, theme: state.theme, symbol: state.symbol,
-    frame: state.frame, skeleton: state.skeleton, fibonacci: state.fibonacci, waveSettingsVersion: 1};
+    frame: state.frame, skeleton: state.skeleton, fibonacci: state.fibonacci, gravityEnabled: state.gravityEnabled, waveSettingsVersion: 1};
   if (managedSession) {
     saveQueue = saveQueue.then(() => fetch("/api/session/preferences", {
       method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(preferences),
@@ -325,13 +326,13 @@ class FibonacciRuler {
 
   paneViews() { return this.views; }
 
-  setData(data, latest, future, bounds) {
-    Object.assign(this, {data, latest, future, bounds});
+  setData(data, latest, future, bounds, hideLabels) {
+    Object.assign(this, {data, latest, future, bounds, hideLabels});
     this.repaint();
   }
 
   draw(target, labels) {
-    if (!this.data || !this.future) return;
+    if (!this.data || !this.future || (labels && this.hideLabels)) return;
     target.useMediaCoordinateSpace(({context, mediaSize}) => {
       const height = mediaSize.height;
       const start = this.scale.timeToCoordinate(axisTime(this.data.start.chart_time));
@@ -468,6 +469,8 @@ function makeChart(host, autoSize) {
   });
   const fibonacci = new FibonacciRuler();
   candles.attachPrimitive(fibonacci);
+  const gravity = new GravityProjection();
+  candles.attachPrimitive(gravity);
   const skeletonPath = new WavePath(true, 3.5, .48);
   const technical = new WavePath(false, 1.2, .40);
   const confirmed = new WavePath(false, 1.8);
@@ -483,7 +486,7 @@ function makeChart(host, autoSize) {
   const boundaryLabels = new BoundaryLabels();
   candles.attachPrimitive(boundaryLabels);
   const paths = Array.from({length: 3}, () => line({lineStyle: lib.LineStyle.LargeDashed}));
-  return {lib, chart, candles, confirmed, pending, fibonacci, skeletonPath, skeletonMarks, detailMarks, technical,
+  return {lib, chart, candles, confirmed, pending, fibonacci, gravity, skeletonPath, skeletonMarks, detailMarks, technical,
     paths, timeline, boundaryLabels, hardLines: [], boundaryGroups: []};
 }
 
@@ -550,7 +553,7 @@ function futureSlots(level, timeline) {
 function focusWindow(level, surface) {
   const n = level.bars.length;
   if (!n) return;
-  const future = surface.timeline.slots;
+  const future = surface.timeline.slots || (state.gravityEnabled ? Math.max(8, Math.ceil((n - cycleStart(level)) * .18)) : 0);
   const scale = surface.chart.timeScale();
   const isFocus = state.rangeMode === "focus";
   // The end of the plotted 11-slot scenario sits about 27% of the pane to the right.
@@ -644,13 +647,16 @@ function drawChart(surface, level) {
     lineStyle: lib.LineStyle.Dashed, axisLabelVisible: false,
   }));
   surface.boundaryLabels.setData(surface.boundaryGroups);
+  const matrix = state.gravityEnabled ? gravityFor(level) : null;
   surface.fibonacci.setData(state.fibonacci ? level.fibonacci : null,
-    level.bars.at(-1)?.time, level.future_dates.at(-1), surface.boundaryGroups);
+    level.bars.at(-1)?.time, level.future_dates.at(-1), surface.boundaryGroups, Boolean(matrix?.valid_tiers));
+  surface.gravity.setData(matrix, level.bars, surface.boundaryGroups);
 }
 
 function draw() {
   const level = current();
   if (!level || !view) return;
+  renderGravity(level);
   const layer = byId("chart-message");
   layer.hidden = level.bars.length > 0;
   if (!layer.hidden) layer.textContent = "此周期暂无可显示行情。";
@@ -889,7 +895,7 @@ async function fetchWaves(symbol, refresh = false, keepRange = false, requestedS
   }
   notice((refresh ? "正在刷新 " : "正在读取 ") + symbol + " 行情…");
   try {
-    const parameters = new URLSearchParams(Object.entries(requestedSettings).filter(([k]) => k !== "palette"));
+    const parameters = new URLSearchParams(waveQuery(requestedSettings));
     const hourly = isHourly(state.frame);
     parameters.set("hourly", String(hourly));
     let query = parameters.toString();
@@ -1103,6 +1109,7 @@ for (const node of document.querySelectorAll("[data-preset]")) {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(form));
+  readGravityControls(values, form);
   for (const key of ["k3m", "k1m", "k1w", "k1d", "min_gap"]) values[key] = Number(values[key]);
   values.etf_overlap = form.elements.namedItem("etf_overlap").checked;
   byId("settings").close();
@@ -1190,6 +1197,7 @@ async function start() {
     }
   } catch (_) { /* direct API development can run without a managed session */ }
   restorePreferences(local);
+  initGravity();
   initChart();
   setRange("cycle", false);
   fetchWaves(state.symbol);

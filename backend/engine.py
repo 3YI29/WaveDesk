@@ -11,6 +11,7 @@ from .pivots import Pivot, detect, wilder_atr
 from .prices import format_price
 from .rules import IMPULSE, CORRECTION, Boundary, active_boundary, read_count, root_candidates, child_candidates
 from .fibonacci import level_ruler
+from .gravity import gravity_book
 from .scenarios import break_recovery, describe_scenarios, projections, transition_message, waiting
 from .subdivision import nested_layers
 
@@ -122,7 +123,7 @@ def _unfinished_break(market, levels, top, factors, gap):
 
 
 def analyze(history: History, now: datetime, factors: dict[str, float] | None = None,
-            gap: int = 2, allow_etf_overlap: bool = False) -> dict:
+            gap: int = 2, allow_etf_overlap: bool = False, gravity=None) -> dict:
     intraday = history.hourly_enabled or history.hourly is not None
     hours = history.hourly if intraday else None
     market = MarketBars(history.daily, history.observed_at, now, hours, calendar_name=history.calendar)
@@ -368,11 +369,13 @@ def analyze(history: History, now: datetime, factors: dict[str, float] | None = 
                  "4H": f"4时{tag.lower()}", "1H": f"1时{tag.lower()}"}[level]
         parts.append(label + ({"conflict": "×", "invalidated": "×", "provisional": "?"}.get(row["status"], "")))
     last = market.frames["1D"][-1]
+    matrices = gravity_book(market, {level: (bars[-1].close, bars[-1].time) if bars else (None, None)
+                                     for level, bars in market.frames.items()}, gravity) if gravity is not None else None
     return dict(symbol=history.symbol, source=history.source, cached=history.cached, timezone=str(market.tz),
                 observed_at=history.observed_at.isoformat(), latest_date=last.time, latest_close=last.close,
                 latest_is_forming=last.is_forming, earliest_date=market.frames["1D"][0].time,
-                highest_level=top, chain=" → ".join(parts), levels=levels, warning=history.warning,
-                omitted_periods=sum(level not in HOURLY_LEVELS for level, _ in market.omitted_periods),
+                highest_level=top, chain=" → ".join(parts), levels=levels, warning=history.warning, gravity=matrices,
+                omitted_periods=sum(level in DAILY_LEVELS for level, _ in market.omitted_periods),
                 asset_type=history.asset_type,
                 etf_overlap_used=bool(overlap), factors=factors, min_gap=gap,
                 hourly_observed_at=hours.observed_at.isoformat() if hours else None,
